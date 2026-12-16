@@ -2,13 +2,13 @@ name: Release
 
 # The release workflow is shared by every KS-Suite Kotlin app and lives in ks-utility
 # (https://github.com/kslabs-apps/ks-utility/blob/main/specs/release-workflow.md).
-# This file only names KS Expense Manager's platforms.
+# This file only names Dhan Khata's platforms.
 #
 #   Tag push android-vX.Y.Z       Builds and verifies the signed APK and AAB, then publishes the
 #                                 GitHub Release (full release, not marked latest). This app's
 #                                 normal release tag: it has one platform (suite rule).
 #   Tag push vX.Y.Z               The same, marked latest. Used once, for the v0.1.1 bridge release.
-#   Manual run (rehearsal)        Builds and checks everything for the version given; never publishes.
+#   Manual run (rehearsal / DEV)  Builds and checks everything for the version given; never publishes.
 
 on:
   push:
@@ -25,17 +25,23 @@ on:
         default: android
         type: choice
         options: [android, all]
+      production-commit:
+        description: "Production rehearsal: full commit SHA on main (empty: DEV build)."
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: release-${{ github.ref }}-${{ inputs.platform || 'all' }}-${{ inputs.production-commit && 'rehearsal' || 'dev' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.production-commit }}
 
 jobs:
   release:
-    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@main
+    # Shared release workflow pinned to ks-utility @release for production releases.
+    uses: kslabs-apps/ks-utility/.github/workflows/kotlin-app-release.yml@release
     permissions:
       contents: write
       id-token: write
@@ -43,10 +49,15 @@ jobs:
     with:
       version: ${{ inputs.version }}
       platform: ${{ inputs.platform || 'all' }}
+      production-commit: ${{ inputs.production-commit }}
       app-name: ks-expense-manager
-      display-name: KS Expense Manager
+      display-name: Dhan Khata
+      renamed-from: "KS Expense Manager"
       # Phone only: no tv-module, no desktop modules (specs/plan.md).
       android-module: ":mobile:android"
       play-build-type: "play"             # the AAB is the Google Play build (no releases link)
+      node: true                          # the ks-utility language tool runs before each build
       test-tasks: ":mobile:android:testDebugUnitTest :mobile:android:checkLanguageFiles :mobile:android:checkNoInternetRelease :mobile:android:checkNoInternetPlay"
+      ci-workflow: "ci.yml"
+      ci-tested: "android"
     secrets: inherit

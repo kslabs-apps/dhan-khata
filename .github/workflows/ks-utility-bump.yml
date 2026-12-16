@@ -1,8 +1,8 @@
 name: Move to the newest ks-utility
 
 # ks-utility's bump workflow (https://github.com/kslabs-apps/ks-utility/blob/main/specs/release-workflow.md):
-# moves the ks-utility submodule to the newest tag, runs the tests, and only then commits
-# "chore: move ks-utility to vX.Y.Z" to dev. Started by ks-utility's release notice, daily, or by hand.
+# moves the ks-utility submodule to the newest tag, runs the tests, and only then creates/updates
+# a pull request into main (or commits on main). Started by ks-utility's release notice, daily, or by hand.
 on:
   repository_dispatch:
     types: [ks-utility-released]
@@ -15,8 +15,9 @@ permissions: {}
 jobs:
   bump:
     permissions: { contents: write, issues: write }
-    uses: kslabs-apps/ks-utility/.github/workflows/ks-utility-bump.yml@main
+    uses: kslabs-apps/ks-utility/.github/workflows/ks-utility-bump.yml@release
     with:
       kind: kotlin
       java: true
-      test: ./gradlew :mobile:android:testDebugUnitTest :mobile:android:checkLanguageFiles
+      node-version: "24"
+      test: ./gradlew :mobile:android:testDebugUnitTest :mobile:android:checkLanguageFiles :mobile:android:checkNoInternetDebug

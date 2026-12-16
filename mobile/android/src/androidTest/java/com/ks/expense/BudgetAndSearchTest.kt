@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.ks.expense.data.Expense
 import com.ks.expense.data.ExpenseDatabase
+import com.ks.expense.data.TransactionRepository
 import com.ks.expense.transactions.Search
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -12,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.ZoneId
 
 @RunWith(AndroidJUnit4::class)
 class BudgetAndSearchTest {
@@ -20,16 +22,16 @@ class BudgetAndSearchTest {
     private var bills = 0L
 
     @Before fun open() = runBlocking {
-        db = ExpenseDatabase.build(InstrumentationRegistry.getInstrumentation().targetContext, name = null)
+        db = ExpenseDatabase.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         val categories = db.dao().allCategories()
         food = categories.first { it.builtinKey == "food" }.id
         bills = categories.first { it.builtinKey == "bills" }.id
         listOf(
-            Expense(1, 45_000, "INR", food, "Lunch with Ravi", 1_000, 1_000),
-            Expense(2, 120_000, "INR", bills, "Electricity 50% share", 2_000, 2_000),
-            Expense(3, 9_950, "INR", food, "chai_and_snacks", 3_000, 3_000),
-            Expense(4, 45_000, "INR", bills, "", 4_000, 4_000),
-        ).forEach { db.dao().insert(it) }
+            Expense("1", 45_000, "INR", food, "Lunch with Ravi", 1_000, 1_000),
+            Expense("2", 120_000, "INR", bills, "Electricity 50% share", 2_000, 2_000),
+            Expense("3", 9_950, "INR", food, "chai_and_snacks", 3_000, 3_000),
+            Expense("4", 45_000, "INR", bills, "", 4_000, 4_000),
+        ).forEach { db.dao().insertTransaction(TransactionRepository.expenseEntry(it, ZoneId.systemDefault())) }
     }
 
     @After fun close() = db.close()
@@ -44,7 +46,7 @@ class BudgetAndSearchTest {
         db.dao().search(
             Search.likePattern(text), Search.amount(text, "INR"), nameCategories.ifEmpty { listOf(-1L) },
             categories.isEmpty(), categories.ifEmpty { listOf(-1L) }, from, to, Search.LIMIT,
-        ).first().map { it.id }
+        ).first().map { it.id.toLong() }
     }
 
     @Test fun budgetsSetReplaceRemove() = runBlocking {

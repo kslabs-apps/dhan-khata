@@ -58,9 +58,8 @@ public class PlayImages {
         wallet(g);
         g.setTransform(t);
         g.setColor(Color.WHITE);
-        g.setFont(new Font("SansSerif", Font.BOLD, 64));
-        g.drawString("KS Expense", 420, 215);
-        g.drawString("Manager", 420, 290);
+        g.setFont(new Font("SansSerif", Font.BOLD, 72));
+        g.drawString("Dhan Khata", 420, 245);
         g.setColor(LIGHT);
         g.setFont(new Font("SansSerif", Font.PLAIN, 30));
         g.drawString("Private. Offline. In rupees.", 422, 350);

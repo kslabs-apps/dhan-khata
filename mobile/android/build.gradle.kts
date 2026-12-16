@@ -11,7 +11,10 @@ plugins {
 // ---- Versioning (never hardcoded): the release workflow passes -PversionName / -PversionCode
 // derived from the tag. A local build is 0.0.0, which the App updates section shows as a build
 // from source.
-val appVersionName: String = providers.gradleProperty("versionName").orNull ?: "0.0.0"
+val devVariant: Boolean = providers.gradleProperty("ksVariant").orNull == "dev"
+val appVersionName: String = (if (devVariant) providers.gradleProperty("ksDevVersion").orNull?.takeIf { it.isNotBlank() } else null)
+    ?: providers.gradleProperty("versionName").orNull
+    ?: "0.0.0"
 val appVersionCode: Int = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 1
 
 // ---- Signing: CI sets SIGNING_* env vars; local release builds use an untracked keystore.properties.
@@ -44,6 +47,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The GitHub builds link to the releases page; the Google Play build does not (specs/google-play.md).
         buildConfigField("boolean", "RELEASES_LINK", "true")
+        manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 
     signingConfigs {
@@ -61,8 +65,13 @@ android {
         // A separate app, so testing never touches the real app's data.
         debug {
             applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Dhan Khata DEV"
         }
         release {
+            if (devVariant) {
+                applicationIdSuffix = ".dev"
+                manifestPlaceholders["appLabel"] = "Dhan Khata DEV"
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -82,6 +91,11 @@ android {
     // English and Hindi only: drops the other languages AppCompat and Material bring.
     androidResources {
         localeFilters += listOf("en", "hi")
+    }
+
+    // ks-utility's PDF helper for the Mac.
+    packaging {
+        resources.excludes += "natives/**"
     }
 
     // Interface text: generated from src/main/lang by ks-utility's lang.mjs (below).
@@ -117,6 +131,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.room.runtime)
+    implementation(libs.sqlcipher.android)
     ksp(libs.room.compiler)
     constraints {
         implementation(libs.kotlinx.serialization.core) { because("room-testing needs 1.8.1; app and test APK must match") }
@@ -124,6 +139,12 @@ dependencies {
 
     // Generic utilities shared across KS-Suite apps (git submodule ks-utility/).
     implementation(libs.ks.utility)
+    implementation(libs.ks.utility.applock) // the app lock; brings AndroidX Biometric
+    // Only its encryption (com.ks.utility.file.crypto). The archive libraries its file viewers use stay out.
+    implementation(libs.ks.file.engine.android) {
+        exclude(group = "org.apache.commons", module = "commons-compress")
+        exclude(group = "org.tukaani", module = "xz")
+    }
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.ext.junit)

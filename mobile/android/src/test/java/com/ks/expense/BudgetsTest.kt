@@ -24,6 +24,8 @@ class BudgetsTest {
         assertEquals(45, BudgetStatus(4_500, 10_000).percent)
         assertEquals(99, BudgetStatus(9_996, 10_000).percent)
         assertEquals(105, BudgetStatus(10_500, 10_000).percent)
+        // Too large for a Double to hold exactly.
+        assertEquals(99, BudgetStatus(999_999_999_999_999, 1_000_000_000_000_000).percent)
         assertEquals(1.05f, BudgetStatus(10_500, 10_000).fraction, 0.0001f)
     }
 
@@ -38,7 +40,7 @@ class BudgetsTest {
 
     @Test fun barRowsAddBudgetedCategoriesWithoutSpending() {
         val rows = barRows(
-            listOf(CategoryTotal(1, "INR", 45_000, 1f)),
+            listOf(CategoryTotal(1, "INR", 45_000, 100, 1f)),
             mapOf(2L to Budget(1, 2, 200_000, "INR"), 1L to Budget(2, 1, 100_000, "INR")),
             mapOf(1L to food, 2L to bills, 3L to health),
         )
@@ -49,7 +51,7 @@ class BudgetsTest {
 
     @Test fun budgetInAnotherCurrencyDoesNotApply() {
         val rows = barRows(
-            listOf(CategoryTotal(1, "USD", 500, 1f)),
+            listOf(CategoryTotal(1, "USD", 500, 100, 1f)),
             mapOf(1L to Budget(1, 1, 100_000, "INR")),
             mapOf(1L to food),
         )

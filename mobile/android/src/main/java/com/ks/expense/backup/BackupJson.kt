@@ -1,148 +1,210 @@
 package com.ks.expense.backup
 
+import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Budget
 import com.ks.expense.data.Category
+import com.ks.expense.data.CreditCardMetaEntity
+import com.ks.expense.data.EmiPlanEntity
 import com.ks.expense.data.Expense
 import com.ks.expense.data.RecurringRule
+import com.ks.expense.data.TransactionEntity
+import com.ks.expense.data.TransactionRepository
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.time.ZoneId
 
-/** The backup file: JSON written and read with Android's built-in org.json. */
+/** Everything in the app as JSON, written and read with Android's built-in org.json. */
 object BackupJson {
     const val FORMAT = "ks-expense-backup"
-    /** 2 added budgets, 3 the default currency, 4 recurring expenses; older files still read. */
-    const val VERSION = 4
 
-    fun write(data: BackupData, createdAt: Long): String {
-        val categories = JSONArray()
-        data.categories.forEach {
-            categories.put(
-                JSONObject()
-                    .put("id", it.id)
-                    .put("builtinKey", it.builtinKey ?: JSONObject.NULL)
-                    .put("name", it.name ?: JSONObject.NULL)
-                    .put("icon", it.icon)
-                    .put("hidden", it.hidden)
-                    .put("sort", it.sort),
-            )
-        }
-        val expenses = JSONArray()
-        data.expenses.forEach {
-            expenses.put(
-                JSONObject()
-                    .put("id", it.id)
-                    .put("amountMinor", it.amountMinor)
-                    .put("currency", it.currency)
-                    .put("categoryId", it.categoryId)
-                    .put("note", it.note)
-                    .put("occurredAt", it.occurredAt)
-                    .put("createdAt", it.createdAt),
-            )
-        }
-        val budgets = JSONArray()
-        data.budgets.forEach {
-            budgets.put(
-                JSONObject()
-                    .put("id", it.id)
-                    .put("categoryId", it.categoryId ?: JSONObject.NULL)
-                    .put("amountMinor", it.amountMinor)
-                    .put("currency", it.currency),
-            )
-        }
-        val rules = JSONArray()
-        data.rules.forEach {
-            rules.put(
-                JSONObject()
-                    .put("id", it.id)
-                    .put("amountMinor", it.amountMinor)
-                    .put("currency", it.currency)
-                    .put("categoryId", it.categoryId)
-                    .put("note", it.note)
-                    .put("cycle", it.cycle)
-                    .put("anchorDay", it.anchorDay)
-                    .put("nextDue", it.nextDue)
-                    .put("active", it.active)
-                    .put("createdAt", it.createdAt),
-            )
-        }
-        return JSONObject()
-            .put("format", FORMAT)
-            .put("version", VERSION)
-            .put("createdAt", createdAt)
-            .put("categories", categories)
-            .put("expenses", expenses)
-            .put("budgets", budgets)
-            .put("recurring", rules)
-            .put("settings", JSONObject().put("defaultCurrency", data.defaultCurrency ?: JSONObject.NULL))
-            .toString(1)
-    }
+    /**
+     * 2 added budgets, 3 the default currency, 4 recurring expenses, 5 accounts, cards, EMIs and
+     * transactions of every type in place of expenses. Older files still read.
+     */
+    const val VERSION = 5
 
-    /** The backup's data, or null when the text is not a valid backup this version can read. */
-    fun read(text: String): BackupData? = try {
+    fun write(data: BackupData, createdAt: Long): String = JSONObject()
+        .put("format", FORMAT)
+        .put("version", VERSION)
+        .put("createdAt", createdAt)
+        .put("categories", data.categories.toJson {
+            put("id", it.id).putOrNull("builtinKey", it.builtinKey).putOrNull("name", it.name)
+                .put("icon", it.icon).put("hidden", it.hidden).put("sort", it.sort)
+        })
+        .put("accounts", data.accounts.toJson {
+            put("id", it.id).put("name", it.name).put("type", it.type.name).put("currency", it.currency)
+                .put("openingBalanceMinor", it.openingBalanceMinor).putOrNull("contactNote", it.contactNote)
+                .put("archived", it.isArchived).put("createdAt", it.createdAtEpochMs)
+        })
+        .put("cards", data.cards.toJson {
+            put("accountId", it.accountId).put("creditLimitMinor", it.creditLimitMinor)
+                .put("statementDay", it.statementDay).put("dueDay", it.dueDay)
+        })
+        .put("emiPlans", data.emiPlans.toJson {
+            put("id", it.id).put("title", it.title).put("sourceAccountId", it.sourceAccountId).put("currency", it.currency)
+                .put("principalMinor", it.principalMinor).put("annualInterestBps", it.annualInterestBps)
+                .put("emiAmountMinor", it.emiAmountMinor).put("totalMonths", it.totalMonths).put("paidMonths", it.paidMonths)
+                .put("debitDay", it.debitDay).put("nextDue", it.nextDueEpochDay).put("autoLog", it.autoLogOnDue).put("status", it.status.name)
+        })
+        // The day, month and financial year follow from the time, so they are worked out when reading.
+        .put("transactions", data.transactions.toJson {
+            put("id", it.id).put("type", it.txType.name).put("amountMinor", it.amountMinor).put("currency", it.currency)
+                .put("accountId", it.accountId).putOrNull("targetAccountId", it.targetAccountId)
+                .putOrNull("categoryId", it.categoryId).putOrNull("emiPlanId", it.emiPlanId)
+                .putOrNull("note", it.note).put("occurredAt", it.occurredAtMs).put("createdAt", it.createdAtEpochMs)
+        })
+        .put("budgets", data.budgets.toJson {
+            put("id", it.id).putOrNull("categoryId", it.categoryId).put("amountMinor", it.amountMinor).put("currency", it.currency)
+        })
+        .put("recurring", data.rules.toJson {
+            put("id", it.id).put("amountMinor", it.amountMinor).put("currency", it.currency).put("categoryId", it.categoryId)
+                .put("note", it.note).put("cycle", it.cycle).put("anchorDay", it.anchorDay).put("nextDue", it.nextDue)
+                .put("active", it.active).put("createdAt", it.createdAt)
+        })
+        .put("settings", JSONObject().putOrNull("defaultCurrency", data.defaultCurrency))
+        .toString(1)
+
+    /**
+     * The backup's data, or null when the text is not a valid backup this version can read. [zone] is
+     * where the days of its transactions are counted.
+     */
+    fun read(text: String, zone: ZoneId): BackupData? = try {
         val root = JSONObject(text)
-        if (root.getString("format") != FORMAT || root.getInt("version") !in 1..VERSION) {
+        val version = root.getInt("version")
+        if (root.getString("format") != FORMAT || version !in 1..VERSION) {
             null
         } else {
-            val categories = root.getJSONArray("categories").objects().map {
-                Category(
-                    id = it.strictLong("id"),
-                    builtinKey = it.optStringOrNull("builtinKey"),
-                    name = it.optStringOrNull("name"),
-                    icon = it.getString("icon"),
-                    hidden = it.getBoolean("hidden"),
-                    sort = it.getInt("sort"),
-                )
-            }
-            val expenses = root.getJSONArray("expenses").objects().map {
-                Expense(
-                    id = it.strictLong("id"),
-                    amountMinor = it.strictLong("amountMinor"),
-                    currency = it.getString("currency"),
-                    categoryId = it.strictLong("categoryId"),
-                    note = it.getString("note"),
-                    occurredAt = it.strictLong("occurredAt"),
-                    createdAt = it.strictLong("createdAt"),
-                )
-            }
-            val budgets = if (root.has("budgets")) {
-                root.getJSONArray("budgets").objects().map {
+            val data = BackupData(
+                categories = root.list("categories") {
+                    Category(
+                        id = strictLong("id"),
+                        builtinKey = stringOrNull("builtinKey"),
+                        name = stringOrNull("name"),
+                        icon = getString("icon"),
+                        hidden = getBoolean("hidden"),
+                        sort = getInt("sort"),
+                    )
+                },
+                transactions = if (version < 5) {
+                    root.list("expenses") { TransactionRepository.expenseEntry(oldExpense(), zone) }
+                } else {
+                    root.list("transactions") { TransactionRepository.derived(transaction(), zone) }
+                },
+                budgets = root.listIfThere("budgets") {
                     Budget(
-                        id = it.strictLong("id"),
-                        categoryId = if (it.isNull("categoryId")) null else it.strictLong("categoryId"),
-                        amountMinor = it.strictLong("amountMinor"),
-                        currency = it.getString("currency"),
+                        id = strictLong("id"),
+                        categoryId = if (isNull("categoryId")) null else strictLong("categoryId"),
+                        amountMinor = strictLong("amountMinor"),
+                        currency = getString("currency"),
                     )
-                }
-            } else {
-                emptyList()
-            }
-            val defaultCurrency = root.optJSONObject("settings")?.let { if (it.isNull("defaultCurrency")) null else it.getString("defaultCurrency") }
-            val rules = if (root.has("recurring")) {
-                root.getJSONArray("recurring").objects().map {
+                },
+                defaultCurrency = root.optJSONObject("settings")?.stringOrNull("defaultCurrency"),
+                rules = root.listIfThere("recurring") {
                     RecurringRule(
-                        id = it.strictLong("id"),
-                        amountMinor = it.strictLong("amountMinor"),
-                        currency = it.getString("currency"),
-                        categoryId = it.strictLong("categoryId"),
-                        note = it.getString("note"),
-                        cycle = it.getString("cycle"),
-                        anchorDay = it.strictLong("anchorDay").toInt(),
-                        nextDue = it.strictLong("nextDue"),
-                        active = it.getBoolean("active"),
-                        createdAt = it.strictLong("createdAt"),
+                        id = strictLong("id"),
+                        amountMinor = strictLong("amountMinor"),
+                        currency = getString("currency"),
+                        categoryId = strictLong("categoryId"),
+                        note = getString("note"),
+                        cycle = getString("cycle"),
+                        anchorDay = strictInt("anchorDay"),
+                        nextDue = strictLong("nextDue"),
+                        active = getBoolean("active"),
+                        createdAt = strictLong("createdAt"),
                     )
-                }
+                },
+            )
+            val whole = if (version < 5) {
+                data
             } else {
-                emptyList()
+                data.copy(accounts = root.list("accounts") { account() }, cards = root.list("cards") { card() }, emiPlans = root.list("emiPlans") { emiPlan() })
             }
-            BackupData(categories, expenses, budgets, defaultCurrency, rules).takeIf { it.isValid() }
+            whole.takeIf { it.isValid() }
         }
     } catch (_: JSONException) {
         null
+    } catch (_: IllegalArgumentException) { // an unknown type or status
+        null
     }
 
-    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+    private fun JSONObject.oldExpense(): Expense {
+        val number = strictLong("id")
+        require(number > 0) { "not an id" }
+        return Expense(
+            id = TransactionRepository.oldExpenseId(number),
+            amountMinor = strictLong("amountMinor"),
+            currency = getString("currency"),
+            categoryId = strictLong("categoryId"),
+            note = getString("note"),
+            occurredAt = strictLong("occurredAt"),
+            createdAt = strictLong("createdAt"),
+        )
+    }
+
+    private fun JSONObject.transaction() = TransactionEntity(
+        id = getString("id"),
+        txType = enumValueOf(getString("type")),
+        amountMinor = strictLong("amountMinor"),
+        currency = getString("currency"),
+        accountId = getString("accountId"),
+        targetAccountId = stringOrNull("targetAccountId"),
+        categoryId = if (isNull("categoryId")) null else strictLong("categoryId"),
+        emiPlanId = stringOrNull("emiPlanId"),
+        countsTowardSpend = false,
+        occurredAtMs = strictLong("occurredAt"),
+        epochDay = 0,
+        yearMonth = "",
+        financialYear = "",
+        note = stringOrNull("note"),
+        createdAtEpochMs = strictLong("createdAt"),
+    )
+
+    private fun JSONObject.account() = AccountEntity(
+        id = getString("id"),
+        name = getString("name"),
+        type = enumValueOf(getString("type")),
+        currency = getString("currency"),
+        openingBalanceMinor = strictLong("openingBalanceMinor"),
+        contactNote = stringOrNull("contactNote"),
+        isArchived = getBoolean("archived"),
+        createdAtEpochMs = strictLong("createdAt"),
+    )
+
+    private fun JSONObject.card() = CreditCardMetaEntity(
+        accountId = getString("accountId"),
+        creditLimitMinor = strictLong("creditLimitMinor"),
+        statementDay = strictInt("statementDay"),
+        dueDay = strictInt("dueDay"),
+    )
+
+    private fun JSONObject.emiPlan() = EmiPlanEntity(
+        id = getString("id"),
+        title = getString("title"),
+        sourceAccountId = getString("sourceAccountId"),
+        currency = getString("currency"),
+        principalMinor = strictLong("principalMinor"),
+        annualInterestBps = strictInt("annualInterestBps"),
+        emiAmountMinor = strictLong("emiAmountMinor"),
+        totalMonths = strictInt("totalMonths"),
+        paidMonths = strictInt("paidMonths"),
+        debitDay = strictInt("debitDay"),
+        nextDueEpochDay = strictLong("nextDue"),
+        autoLogOnDue = getBoolean("autoLog"),
+        status = enumValueOf(getString("status")),
+    )
+
+    private fun <T> List<T>.toJson(fields: JSONObject.(T) -> Unit) =
+        JSONArray().also { array -> forEach { item -> array.put(JSONObject().apply { fields(item) }) } }
+
+    private fun JSONObject.putOrNull(key: String, value: Any?): JSONObject = put(key, value ?: JSONObject.NULL)
+
+    private fun <T> JSONObject.list(key: String, read: JSONObject.() -> T): List<T> =
+        getJSONArray(key).let { array -> (0 until array.length()).map { array.getJSONObject(it).read() } }
+
+    /** For what older files do not have. */
+    private fun <T> JSONObject.listIfThere(key: String, read: JSONObject.() -> T): List<T> =
+        if (has(key)) list(key, read) else emptyList()
 
     /** A whole number only: org.json's getLong would turn 1.5 into 1. */
     private fun JSONObject.strictLong(key: String): Long = when (val value = get(key)) {
@@ -151,6 +213,8 @@ object BackupJson {
         else -> throw JSONException("$key is not a whole number")
     }
 
-    private fun JSONObject.optStringOrNull(key: String): String? =
-        if (isNull(key)) null else getString(key)
+    private fun JSONObject.strictInt(key: String): Int =
+        strictLong(key).let { if (it in Int.MIN_VALUE..Int.MAX_VALUE) it.toInt() else throw JSONException("$key is too large") }
+
+    private fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
 }

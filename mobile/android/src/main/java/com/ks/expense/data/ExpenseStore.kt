@@ -2,15 +2,20 @@ package com.ks.expense.data
 
 import android.content.Context
 import android.net.Uri
+import com.ks.expense.BuildConfig
 import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupJson
+import com.ks.expense.backup.BackupRead
 import com.ks.expense.backup.Csv
+import com.ks.expense.backup.KsBackup
+import com.ks.expense.backup.readUpTo
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
 import com.ks.expense.recurring.SubscriptionCsv
 import com.ks.expense.reports.Months
 import com.ks.expense.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
@@ -19,6 +24,9 @@ import java.time.ZoneId
 /** The database plus the file work (export, backup, restore) through the Storage Access Framework. */
 class ExpenseStore(private val context: Context, val database: ExpenseDatabase, val settings: AppSettings) {
     val dao: ExpenseDao get() = database.dao()
+
+    /** Everything that writes transactions. */
+    val ledger = TransactionRepository(database.dao())
 
     /** Writes every expense as CSV to [uri]; returns how many. */
     suspend fun exportCsv(uri: Uri, zone: ZoneId, label: (Category) -> String): Int {
@@ -38,21 +46,45 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         return rows.size
     }
 
-    /** Writes the backup file to [uri]; returns how many expenses it holds. */
-    suspend fun backup(uri: Uri): Int {
-        val data = BackupData(dao.allCategories(), dao.allExpenses(), dao.allBudgets(), settings.defaultCurrency.value, dao.allRecurringRules())
-        writeText(uri, BackupJson.write(data, System.currentTimeMillis()))
-        return data.expenses.size
+    /**
+     * Writes everything in the app to [uri] as a `.ksbackup` file under [password], which is wiped. The
+     * file is opened again and compared before it is saved. Returns how many transactions it holds. Once
+     * begun it finishes, also when the screen that asked for it goes away: the user has already chosen the file.
+     */
+    suspend fun backup(uri: Uri, password: CharArray): Int = withContext(NonCancellable) {
+        val data = currentData()
+        writeBytes(uri, sealed(data, password))
+        data.transactions.size
     }
 
-    /** Reads and checks a backup file; null when it is not a valid backup. Changes nothing. */
-    suspend fun readBackup(uri: Uri): BackupData? = withContext(Dispatchers.IO) {
+    private suspend fun sealed(data: BackupData, password: CharArray): ByteArray = withContext(Dispatchers.Default) {
+        val again = password.copyOf()
+        val zone = ZoneId.systemDefault()
+        // "android" is the only build; "play" differs in a link only.
+        val channel = if (BuildConfig.DEBUG) "dev" else "prod"
+        val file = KsBackup.write(data, password, BuildConfig.VERSION_NAME, channel, System.currentTimeMillis())
+        val read = KsBackup.read(file, again, zone, MAX_BACKUP_BYTES)
+        // Days are counted where the phone is now, which may differ from where an expense was entered.
+        val expected = data.copy(transactions = data.transactions.map { TransactionRepository.derived(it, zone) })
+        if ((read as? BackupRead.Ready)?.data != expected) throw IOException("The backup cannot be read back")
+        file
+    }
+
+    private suspend fun currentData() = BackupData(
+        categories = dao.allCategories(),
+        transactions = dao.allTransactions(),
+        budgets = dao.allBudgets(),
+        defaultCurrency = settings.defaultCurrency.value,
+        rules = dao.allRecurringRules(),
+        accounts = dao.allAccounts(),
+        cards = dao.allCards(),
+        emiPlans = dao.allEmiPlans(),
+    )
+
+    /** The bytes of a file the user chose; null when it cannot be read or is too large for a backup. */
+    suspend fun readFile(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
         try {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                val buffer = input.readNBytesCompat(MAX_BACKUP_BYTES + 1)
-                if (buffer.size > MAX_BACKUP_BYTES) null else buffer
-            } ?: return@withContext null
-            BackupJson.read(bytes.toString(Charsets.UTF_8))
+            context.contentResolver.openInputStream(uri)?.use { it.readUpTo(MAX_BACKUP_BYTES) }
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {
@@ -60,9 +92,22 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         }
     }
 
+    /**
+     * Reads and checks a backup file of any version of the app: the encrypted `.ksbackup` (with its
+     * [password], which is wiped) or the older plain JSON. Changes nothing.
+     */
+    suspend fun readBackup(file: ByteArray, password: CharArray? = null): BackupRead = withContext(Dispatchers.Default) {
+        val zone = ZoneId.systemDefault()
+        if (KsBackup.isKsBackup(file)) {
+            KsBackup.read(file, password, zone, MAX_BACKUP_BYTES)
+        } else {
+            BackupJson.read(file.toString(Charsets.UTF_8), zone)?.let { BackupRead.Ready(it) } ?: BackupRead.Damaged
+        }
+    }
+
     /** Adds a new expense; with [repeat], also a recurring rule whose next date is one cycle later. */
     suspend fun addExpense(expense: Expense, repeat: Cycle?, zone: ZoneId) {
-        dao.insert(expense)
+        ledger.addExpense(expense)
         if (repeat != null) {
             val date = Months.localDate(expense.occurredAt, zone)
             dao.insertRule(
@@ -104,10 +149,7 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
     /** Reads a shared CSV file (when the share has no text); null when it cannot be read or is too large. */
     suspend fun readSharedText(uri: Uri): String? = withContext(Dispatchers.IO) {
         try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val bytes = input.readNBytesCompat(SubscriptionCsv.MAX_CHARS * 4 + 1)
-                if (bytes.size > SubscriptionCsv.MAX_CHARS * 4) null else bytes.toString(Charsets.UTF_8)
-            }
+            context.contentResolver.openInputStream(uri)?.use { it.readUpTo(SubscriptionCsv.MAX_CHARS * 4) }?.toString(Charsets.UTF_8)
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {
@@ -116,24 +158,15 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
     }
 
     suspend fun restore(data: BackupData) {
-        dao.replaceAll(data.categories, data.expenses, data.budgets, data.rules)
+        dao.replaceAll(data.categories, data.transactions, data.budgets, data.rules, data.accounts, data.cards, data.emiPlans)
         data.defaultCurrency?.let { settings.setDefaultCurrency(it) }
     }
 
-    private suspend fun writeText(uri: Uri, text: String) = withContext(Dispatchers.IO) {
-        val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("No output stream")
-        out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-    }
+    private suspend fun writeText(uri: Uri, text: String) = writeBytes(uri, text.toByteArray(Charsets.UTF_8))
 
-    private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val chunk = ByteArray(64 * 1024)
-        while (out.size() < limit) {
-            val n = read(chunk, 0, minOf(chunk.size, limit - out.size()))
-            if (n < 0) break
-            out.write(chunk, 0, n)
-        }
-        return out.toByteArray()
+    private suspend fun writeBytes(uri: Uri, bytes: ByteArray) = withContext(Dispatchers.IO) {
+        val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("No output stream")
+        out.use { it.write(bytes) }
     }
 
     companion object {

@@ -11,12 +11,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -26,12 +28,16 @@ import java.time.LocalDate
 import java.time.ZoneId
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.ks.expense.data.ExpenseStore
+import com.ks.expense.lock.LockScreen
 import com.ks.expense.recurring.ImportDialog
 import com.ks.expense.recurring.SubscriptionCsv
 import com.ks.expense.settings.SettingsScreen
 import com.ks.expense.ui.KsTheme
 import com.ks.expense.ui.MonthScreen
+import com.ks.expense.ui.OpeningScreen
 import com.ks.expense.ui.SearchScreen
+import com.ks.utility.applock.SecureWindow
 
 /** AppCompat activity: it applies the per-app language on Android 8 to 12. */
 class MainActivity : AppCompatActivity() {
@@ -52,59 +58,102 @@ class MainActivity : AppCompatActivity() {
      */
     private var covered by mutableStateOf(false)
 
+    private val app get() = application as ExpenseApp
+
+    /** Null until the database is open. */
+    private var store by mutableStateOf<ExpenseStore?>(null)
+    private var openFailed by mutableStateOf(false)
+
+    private fun openStore() {
+        openFailed = false
+        lifecycleScope.launch {
+            store = app.openStore()
+            openFailed = store == null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
+        if (app.lock.kind.value != null) SecureWindow.protect(window)
         if (savedInstanceState == null) handle(intent)
         publishShortcut()
-        val store = (application as ExpenseApp).store
+        store = app.openedStore
+        if (store == null) openStore()
         setContent {
             KsTheme {
-                var screen by rememberSaveable { mutableStateOf(Screen.MONTH) }
-                if (pendingAdd) screen = Screen.MONTH
-                when (screen) {
-                    Screen.SETTINGS -> {
-                        BackHandler { screen = Screen.MONTH }
-                        SettingsScreen(store, onBack = { screen = Screen.MONTH })
-                    }
-                    Screen.SEARCH -> {
-                        BackHandler { screen = Screen.MONTH }
-                        SearchScreen(store, onBack = { screen = Screen.MONTH })
-                    }
-                    Screen.MONTH -> MonthScreen(
-                        store,
-                        openAdd = pendingAdd,
-                        onAddOpened = { pendingAdd = false },
-                        onSearch = { screen = Screen.SEARCH },
-                        recurringAdded = recurringAdded,
-                        onRecurringShown = { recurringAdded = 0 },
-                        onSettings = { screen = Screen.SETTINGS },
-                    )
-                }
-                pendingImport?.let { result ->
-                    val categories by remember { store.dao.categories() }.collectAsState(initial = emptyList())
-                    val rules by remember { store.dao.recurringRules() }.collectAsState(initial = emptyList())
-                    if (categories.isNotEmpty()) {
-                        ImportDialog(
-                            result = result,
-                            existing = rules,
-                            categories = categories,
-                            onImport = { rows, categoryId ->
-                                pendingImport = null
-                                lifecycleScope.launch {
-                                    val zone = ZoneId.systemDefault()
-                                    store.importSubscriptions(rows, categoryId, LocalDate.now(zone))
-                                    applyDue()
-                                }
-                            },
-                            onDismiss = { pendingImport = null },
-                        )
-                    }
-                }
+                val lock = app.lock
+                val kind by lock.kind.collectAsState()
+                val locked by lock.locked.collectAsState()
+                // While it is locked the app's own screens are not there at all; they come back as they were.
+                val screens = rememberSaveableStateHolder()
+                val ask = kind.takeIf { locked }
+                if (ask != null) LockScreen(lock, ask) else screens.SaveableStateProvider("app") { AppContent() }
                 if (covered) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
             }
         }
+    }
+
+    @Composable
+    private fun AppContent() {
+        val store = store
+        if (store == null) {
+            OpeningScreen(failed = openFailed, onRetry = ::openStore)
+            return
+        }
+        var screen by rememberSaveable { mutableStateOf(Screen.MONTH) }
+        if (pendingAdd) screen = Screen.MONTH
+        when (screen) {
+            Screen.SETTINGS -> {
+                BackHandler { screen = Screen.MONTH }
+                SettingsScreen(store, app.lock, onBack = { screen = Screen.MONTH })
+            }
+            Screen.SEARCH -> {
+                BackHandler { screen = Screen.MONTH }
+                SearchScreen(store, onBack = { screen = Screen.MONTH })
+            }
+            Screen.MONTH -> MonthScreen(
+                store,
+                openAdd = pendingAdd,
+                onAddOpened = { pendingAdd = false },
+                onSearch = { screen = Screen.SEARCH },
+                recurringAdded = recurringAdded,
+                onRecurringShown = { recurringAdded = 0 },
+                onSettings = { screen = Screen.SETTINGS },
+            )
+        }
+        pendingImport?.let { result ->
+            val categories by remember { store.dao.categories() }.collectAsState(initial = emptyList())
+            val rules by remember { store.dao.recurringRules() }.collectAsState(initial = emptyList())
+            if (categories.isNotEmpty()) {
+                ImportDialog(
+                    result = result,
+                    existing = rules,
+                    categories = categories,
+                    onImport = { rows, categoryId ->
+                        pendingImport = null
+                        lifecycleScope.launch {
+                            val zone = ZoneId.systemDefault()
+                            store.importSubscriptions(rows, categoryId, LocalDate.now(zone))
+                            applyDue()
+                        }
+                    },
+                    onDismiss = { pendingImport = null },
+                )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.lock.onReturned()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Turning the phone also stops the activity; that is not leaving the app.
+        if (!isChangingConfigurations) app.lock.onLeft()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -125,8 +174,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Adds the recurring expenses that are due, when the app opens or comes back. No background work. */
     private suspend fun applyDue() {
-        val zone = ZoneId.systemDefault()
-        val added = (application as ExpenseApp).store.dao.applyDueRules(LocalDate.now(zone), zone, System.currentTimeMillis())
+        val added = app.openStore()?.ledger?.applyDueRules() ?: 0
         if (added > 0) recurringAdded += added
     }
 
@@ -135,7 +183,7 @@ class MainActivity : AppCompatActivity() {
             val text = intent.getStringExtra(Intent.EXTRA_TEXT)
             val stream = androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, android.net.Uri::class.java)
             lifecycleScope.launch {
-                val csv = text ?: stream?.let { (application as ExpenseApp).store.readSharedText(it) }
+                val csv = text ?: stream?.let { app.openStore()?.readSharedText(it) }
                 pendingImport = csv?.let { SubscriptionCsv.read(it) } ?: SubscriptionCsv.Result(emptyList(), 0)
             }
             return

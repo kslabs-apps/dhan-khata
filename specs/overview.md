@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: Overview
-description: What KS Expense Manager is for, the platforms it runs on and its tech stack.
+description: What Dhan Khata is for, the platforms it runs on and its tech stack.
 tags: [overview, platform, stack]
 status: draft
 ---

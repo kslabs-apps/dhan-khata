@@ -1,7 +1,7 @@
 ---
 type: Playbook
 title: Google Play
-description: What KS Expense Manager needs on Google Play, what is ready in the repository, and the steps the owner does in the Play Console.
+description: What Dhan Khata needs on Google Play, what is ready in the repository, and the steps the owner does in the Play Console.
 tags: [google-play, release, android, listing, privacy]
 ---
 
@@ -12,13 +12,13 @@ tags: [google-play, release, android, listing, privacy]
 - **Bundle.** Every release publishes `ks-expense-manager-v<version>.aab` built for Play. It comes from the `play` build type (the release workflow's `play-build-type`): the release build without the **Get the new version** link to GitHub, because Play updates the app itself and its policy does not allow pointing users to another way of updating ([App updates](app-updates.md)). The APK on GitHub keeps the link. The AAB is signed with the suite keystore, which serves as the Play upload key; `versionCode` comes from the tag (`android-v0.5.0` → 500) and always rises.
 - **Target.** `targetSdk` 37, the newest; `minSdk` 26. No `INTERNET` permission (the build fails if it appears, `checkNoInternetPlay`) and no runtime or sensitive permission; the only manifest permission is AndroidX's internal `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, which users never see.
 - **Listing.** `mobile/android/play-listing/metadata/android/` in the layout Play upload tools read (fastlane `supply`): title, short and full description in English (`en-US`) and Hindi (`hi-IN`); the 512 × 512 icon and the 1024 × 500 feature graphic (drawn by `mobile/android/play-listing/PlayImages.java` from the launcher icon's shapes); phone screenshots at 1080 × 2160, taken from the emulator with sample data.
-- **Privacy policy.** [`PRIVACY.md`](../PRIVACY.md), public at https://github.com/kslabs-apps/dhan-book/blob/main/PRIVACY.md.
+- **Privacy policy.** [`PRIVACY.md`](../PRIVACY.md), public at https://github.com/kslabs-apps/dhan-khata/blob/main/PRIVACY.md.
 
 ## Answers for the Play Console
 
 | Question | Answer |
 |---|---|
-| App name | KS Expense Manager (Hindi: KS खर्च मैनेजर) |
+| App name | Dhan Khata (Hindi: धन खाता) |
 | Category | Finance |
 | Free or paid | Free |
 | Data safety | No data collected, no data shared. Data is not encrypted in transit because nothing is transmitted. Users can delete their data by uninstalling the app or clearing its storage. |

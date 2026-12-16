@@ -20,27 +20,16 @@ data class Category(
     val sort: Int,
 )
 
-/** One expense: [amountMinor] in minor units of [currency]; [occurredAt] is UTC epoch millis. */
-@Entity(
-    tableName = "expense",
-    foreignKeys = [
-        ForeignKey(
-            entity = Category::class,
-            parentColumns = ["id"],
-            childColumns = ["category_id"],
-            onDelete = ForeignKey.RESTRICT,
-        ),
-    ],
-    indices = [Index("category_id"), Index("occurred_at")],
-)
+/** One expense as the screens show it: [amountMinor] in minor units of [currency]; [occurredAt] is UTC epoch millis. */
 data class Expense(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Empty for one that is not saved yet. */
+    val id: String = "",
     @ColumnInfo(name = "amount_minor") val amountMinor: Long,
     val currency: String,
     @ColumnInfo(name = "category_id") val categoryId: Long,
     val note: String,
-    @ColumnInfo(name = "occurred_at") val occurredAt: Long,
-    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "occurred_at_ms") val occurredAt: Long,
+    @ColumnInfo(name = "created_at_epoch_ms") val createdAt: Long,
 )
 
 /** The starting categories: key (language file `category.<key>`) and icon. */

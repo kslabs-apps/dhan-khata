@@ -1,4 +1,4 @@
-KS Expense Manager is a small, private expense tracker. Everything stays on your phone: the app has no internet permission, no account, no ads and no tracking.
+Dhan Khata is a small, private expense tracker. Everything stays on your phone: the app has no internet permission, no account, no ads and no tracking.
 
 • Add an expense in three taps: +, a category, Save.
 • See each month at a glance: the total, a bar per category, and every expense by day.
