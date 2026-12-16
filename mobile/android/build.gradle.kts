@@ -64,7 +64,8 @@ android {
     buildTypes {
         // A separate app, so testing never touches the real app's data.
         debug {
-            applicationIdSuffix = ".debug"
+            // With -PksVariant=dev the DEV build's id, which the self-test asks for (KsSelfTestSuite).
+            applicationIdSuffix = if (devVariant) ".dev" else ".debug"
             manifestPlaceholders["appLabel"] = "Dhan Khata DEV"
         }
         release {
@@ -147,6 +148,7 @@ dependencies {
     }
 
     testImplementation(libs.junit)
+    androidTestImplementation(libs.ks.utility.selftest) // only in the test APK
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.room.testing)

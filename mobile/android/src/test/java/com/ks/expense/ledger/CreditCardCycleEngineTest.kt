@@ -3,6 +3,7 @@ package com.ks.expense.ledger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -11,8 +12,8 @@ class CreditCardCycleEngineTest {
     private fun day(text: String) = LocalDate.parse(text)
     private fun buy(amount: Long, on: String) = Entry(TxType.EXPENSE, amount, "card", epochDay = day(on).toEpochDay())
     private fun pay(amount: Long, on: String) = Entry(TxType.CARD_BILL, amount, "bank", "card", day(on).toEpochDay())
-    private fun status(today: String, vararg entries: LedgerEntry, blocked: Long = 0) =
-        CreditCardCycleEngine.status(card, entries.toList(), blocked, day(today))
+    private fun status(today: String, vararg entries: LedgerEntry, opening: Long = 0) =
+        CreditCardCycleEngine.status(card.copy(openingOwedMinor = opening), entries.toList(), day(today))
 
     @Test fun lastCloseIsTodayOrEarlier() {
         mapOf(
@@ -42,6 +43,9 @@ class CreditCardCycleEngineTest {
         assertEquals("2026-02-28", due("2026-02-05", 5, 30))
         assertEquals("2026-02-28", due("2026-01-31", 31, 31))
         assertEquals("2028-02-29", due("2028-01-31", 31, 30))
+        // Both days are the last of February: the bill is due a month later, not on the day it is made.
+        assertEquals("2026-03-31", due("2026-02-28", 30, 31))
+        assertEquals("2026-02-28", due("2026-02-20", 20, 29))
         assertThrows(IllegalArgumentException::class.java) { due("2026-06-15", 15, 0) }
         assertThrows(IllegalArgumentException::class.java) { CreditCardCycleEngine.lastClose(32, day("2026-06-15")) }
     }
@@ -59,7 +63,7 @@ class CreditCardCycleEngineTest {
         assertEquals(6_000L + 2_000L, status("2026-05-20", *entries).billedUnpaidDueMinor)
         assertEquals(8_500L, status("2026-06-15", *entries).billedUnpaidDueMinor)
         val paid = entries + pay(8_500, "2026-07-01")
-        val s = CreditCardCycleEngine.status(card, paid.toList(), 0, day("2026-07-02"))
+        val s = CreditCardCycleEngine.status(card, paid.toList(), day("2026-07-02"))
         assertEquals(listOf(0L, 0L, 0L), listOf(s.billedUnpaidDueMinor, s.totalOutstandingMinor, s.unbilledMinor))
     }
 
@@ -92,32 +96,48 @@ class CreditCardCycleEngineTest {
         assertEquals(1_000L, s.totalOutstandingMinor)
     }
 
-    /** Bought for 12 000 on EMI: the card owes the instalments charged, the limit also holds the rest. */
+    /** Bought on EMI: only the instalments charged are owed, spent and in use of the limit. */
     @Test fun anEmiIsCountedOnceInSpendBillAndLimit() {
-        val principal = 12_000_00L
-        val instalment = EmiAmortizationEngine.instalment(principal, 0, 12)
-        val entries = listOf("2026-05-10", "2026-06-10").map {
-            Entry(TxType.EMI_PAYMENT, instalment, "card", epochDay = day(it).toEpochDay())
+        val entries = listOf("2026-05-10" to 100_050L, "2026-06-10" to 100_000L).map { (on, amount) ->
+            Entry(TxType.EMI_PAYMENT, amount, "card", epochDay = day(on).toEpochDay())
         }
-        val left = EmiAmortizationEngine.remainingPrincipal(principal, 0, instalment, 12, 2)
-        val s = CreditCardCycleEngine.status(card, entries, left, day("2026-06-20"))
-        assertEquals(2 * instalment, s.billedUnpaidDueMinor)
-        assertEquals(2 * instalment, s.totalOutstandingMinor)
-        assertEquals(principal, s.totalOutstandingMinor + s.blockedEmiPrincipalMinor)
-        assertEquals(1_200L, s.utilizationBps)
-        assertEquals(mapOf("INR" to 2 * instalment), Ledger.spend(entries))
-        // Paying the bill changes neither the spending nor the principal held back.
-        val paid = entries + pay(2 * instalment, "2026-07-01")
-        assertEquals(mapOf("INR" to 2 * instalment), Ledger.spend(paid))
-        assertEquals(1_000L, CreditCardCycleEngine.status(card, paid, left, day("2026-07-02")).utilizationBps)
+        val s = status("2026-06-20", *entries.toTypedArray())
+        assertEquals(200_050L, s.billedUnpaidDueMinor)
+        assertEquals(200_050L, s.totalOutstandingMinor)
+        assertEquals(200L, s.utilizationBps)
+        assertEquals(mapOf("INR" to 200_050L), Ledger.spend(entries))
+        // Paying the bill does not change the spending.
+        val paid = entries + pay(200_050, "2026-07-01")
+        assertEquals(mapOf("INR" to 200_050L), Ledger.spend(paid))
+        assertEquals(0L, status("2026-07-02", *paid.toTypedArray()).utilizationBps)
+    }
+
+    @Test fun theOpeningBalanceIsBilledFromTheStart() {
+        val fresh = status("2026-06-20", opening = 5_000)
+        assertEquals(listOf(5_000L, 5_000L, 0L), listOf(fresh.billedUnpaidDueMinor, fresh.totalOutstandingMinor, fresh.unbilledMinor))
+        val s = status("2026-06-20", buy(300, "2026-06-16"), pay(2_000, "2026-06-18"), opening = 5_000)
+        assertEquals(listOf(3_000L, 3_300L, 300L), listOf(s.billedUnpaidDueMinor, s.totalOutstandingMinor, s.unbilledMinor))
+        // Paid too much before: the first charges use it up.
+        val credit = status("2026-06-20", buy(300, "2026-06-10"), buy(900, "2026-06-16"), opening = -500)
+        assertEquals(listOf(0L, 700L, 700L), listOf(credit.billedUnpaidDueMinor, credit.totalOutstandingMinor, credit.unbilledMinor))
+    }
+
+    @Test fun everyDayOfAMonthWorksForBothDaysInEveryMonth() {
+        for (statement in 1..31) for (due in 1..31) for (n in 0L..400L) {
+            val today = day("2027-12-01").plusDays(n)
+            val close = CreditCardCycleEngine.lastClose(statement, today)
+            val dueDate = CreditCardCycleEngine.dueDate(close, statement, due)
+            assertTrue("$statement $due $today", !close.isAfter(today) && close.isAfter(today.minusDays(32)))
+            assertTrue("$statement $due $today", dueDate.isAfter(close) && !dueDate.isAfter(close.plusDays(62)))
+        }
     }
 
     @Test fun utilizationIsExactWithoutALimitUnknownAndMayPassTheLimit() {
-        assertNull(CreditCardCycleEngine.status(card.copy(creditLimitMinor = 0), listOf(buy(1, "2026-06-10")), 0, day("2026-06-20")).utilizationBps)
-        assertEquals(3_333L, CreditCardCycleEngine.status(card.copy(creditLimitMinor = 300), listOf(buy(100, "2026-06-10")), 0, day("2026-06-20")).utilizationBps)
-        assertEquals(15_000L, CreditCardCycleEngine.status(card.copy(creditLimitMinor = 200), listOf(buy(100, "2026-06-10")), 200, day("2026-06-20")).utilizationBps)
+        assertNull(CreditCardCycleEngine.status(card.copy(creditLimitMinor = 0), listOf(buy(1, "2026-06-10")), day("2026-06-20")).utilizationBps)
+        assertEquals(3_333L, CreditCardCycleEngine.status(card.copy(creditLimitMinor = 300), listOf(buy(100, "2026-06-10")), day("2026-06-20")).utilizationBps)
+        assertEquals(15_000L, CreditCardCycleEngine.status(card.copy(creditLimitMinor = 200), listOf(buy(300, "2026-06-10")), day("2026-06-20")).utilizationBps)
         val huge = 1_000_000_000_000_000L
-        assertEquals(10_000L, CreditCardCycleEngine.status(card.copy(creditLimitMinor = huge), listOf(buy(huge, "2026-06-10")), 0, day("2026-06-20")).utilizationBps)
+        assertEquals(10_000L, CreditCardCycleEngine.status(card.copy(creditLimitMinor = huge), listOf(buy(huge, "2026-06-10")), day("2026-06-20")).utilizationBps)
     }
 
     @Test fun anEmptyCardOwesNothing() {

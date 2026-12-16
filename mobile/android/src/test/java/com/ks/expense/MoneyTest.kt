@@ -52,4 +52,10 @@ class MoneyTest {
         assertEquals("hi-IN-u-nu-latn", Money.formatLocale("INR", java.util.Locale.forLanguageTag("hi")).toLanguageTag())
         assertEquals("en-US-u-nu-latn", Money.formatLocale("USD", java.util.Locale.US).toLanguageTag())
     }
+
+    @Test fun signedAmountsForBalances() {
+        listOf("" to 0L, " " to 0L, "0" to 0L, "-0.00" to 0L, "12.5" to 1_250L, "-12.5" to -1_250L, "− 1,000" to -100_000L)
+            .forEach { (text, minor) -> assertEquals(text, minor, Money.parseSigned(text, "INR")) }
+        listOf("-", "--1", "1-", ".", "-.", "1.234", "abc").forEach { assertEquals(it, null, Money.parseSigned(it, "INR")) }
+    }
 }

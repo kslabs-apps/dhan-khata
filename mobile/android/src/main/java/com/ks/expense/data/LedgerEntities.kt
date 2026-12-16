@@ -7,9 +7,12 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ks.expense.ledger.AccountType
+import com.ks.expense.ledger.EmiProgress
+import com.ks.expense.ledger.EmiSchedule
 import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.LedgerEntry
 import com.ks.expense.ledger.TxType
+import java.time.LocalDate
 
 /** Where money is (specs/plan-v2.md). Its balance is never stored: it is always summed from the transactions. */
 @Entity(tableName = "accounts")
@@ -28,8 +31,11 @@ data class AccountEntity(
 object DefaultAccount {
     const val ID = "cash_default"
 
+    /** As it is stored until the user renames it; the screens show it in the app language. */
+    const val NAME = "Cash / Primary"
+
     fun create(now: Long = System.currentTimeMillis()) =
-        AccountEntity(id = ID, name = "Cash / Primary", type = AccountType.CASH, createdAtEpochMs = now)
+        AccountEntity(id = ID, name = NAME, type = AccountType.CASH, createdAtEpochMs = now)
 
     /** Into a database that is being made or migrated, before Room can use it. */
     fun insert(db: SupportSQLiteDatabase) = create().let {
@@ -54,28 +60,46 @@ object DefaultAccount {
 data class CreditCardMetaEntity(
     @PrimaryKey @ColumnInfo(name = "account_id") val accountId: String,
     @ColumnInfo(name = "credit_limit_minor") val creditLimitMinor: Long,
-    /** 1 to 28, as [dueDay]. */
+    /** 1 to 31, as [dueDay]: in a shorter month it is the last day. */
     @ColumnInfo(name = "statement_day") val statementDay: Int,
     @ColumnInfo(name = "due_day") val dueDay: Int,
 )
 
+/**
+ * An EMI as the bank told it. The app never works out an amount (owner, 2026-12-16): [emiAmountMinor] is
+ * what the person typed and only fills the next payment's field in; what was paid is in the transactions.
+ */
 @Entity(tableName = "emi_plans", indices = [Index("source_account_id"), Index("status")])
 data class EmiPlanEntity(
     @PrimaryKey val id: String,
     val title: String,
     @ColumnInfo(name = "source_account_id") val sourceAccountId: String,
     val currency: String = "INR",
-    @ColumnInfo(name = "principal_minor") val principalMinor: Long,
-    @ColumnInfo(name = "annual_interest_bps") val annualInterestBps: Int,
+    /** The loan, to read only; 0 when the person left it out. */
+    @ColumnInfo(name = "principal_minor") val principalMinor: Long = 0,
+    /** Not used: nothing is calculated from a rate. */
+    @ColumnInfo(name = "annual_interest_bps") val annualInterestBps: Int = 0,
     @ColumnInfo(name = "emi_amount_minor") val emiAmountMinor: Long,
     @ColumnInfo(name = "total_months") val totalMonths: Int,
     @ColumnInfo(name = "paid_months") val paidMonths: Int,
-    /** 1 to 28. */
+    /** 1 to 31: in a shorter month it is the last day. */
     @ColumnInfo(name = "debit_day") val debitDay: Int,
     @ColumnInfo(name = "next_due_epoch_day") val nextDueEpochDay: Long,
+    /** Not used: an instalment is recorded when the person says that it was paid. */
     @ColumnInfo(name = "auto_log_on_due") val autoLogOnDue: Boolean = false,
     val status: EmiStatus = EmiStatus.ACTIVE,
-)
+) {
+    val progress: EmiProgress get() = EmiProgress(paidMonths, totalMonths, debitDay, LocalDate.ofEpochDay(nextDueEpochDay), status)
+
+    fun at(p: EmiProgress): EmiPlanEntity = copy(paidMonths = p.paid, nextDueEpochDay = p.nextDue.toEpochDay(), status = p.status)
+
+    /** The plan after its payment [transactionId] is taken back; null when later payments were recorded after it. */
+    fun without(transactionId: String): EmiPlanEntity? = when {
+        transactionId == EmiSchedule.closingId(id) -> copy(status = EmiStatus.ACTIVE)
+        status != EmiStatus.FORECLOSED && transactionId == EmiSchedule.transactionId(id, paidMonths) -> at(EmiSchedule.afterUndo(progress))
+        else -> null
+    }
+}
 
 /**
  * One transaction. [amountMinor] is always positive; [txType] says what it does. [epochDay], [yearMonth]
@@ -122,3 +146,13 @@ data class AccountSum(
     val currency: String,
     @ColumnInfo(name = "amount_minor") val amountMinor: Long,
 )
+
+/** What the card rules need of a transaction, without the rest of its row. */
+data class LedgerRow(
+    @ColumnInfo(name = "tx_type") override val txType: TxType,
+    @ColumnInfo(name = "amount_minor") override val amountMinor: Long,
+    override val currency: String,
+    @ColumnInfo(name = "account_id") override val accountId: String,
+    @ColumnInfo(name = "target_account_id") override val targetAccountId: String?,
+    @ColumnInfo(name = "epoch_day") override val epochDay: Long,
+) : LedgerEntry

@@ -76,7 +76,11 @@ import com.ks.expense.ui.CurrencyPicker
 import com.ks.expense.ui.appLocale
 import com.ks.expense.recurring.RecurringDialog
 import com.ks.expense.recurring.ruleSummary
+import com.ks.expense.ui.accountLabel
 import com.ks.expense.ui.categoryLabel
+import com.ks.expense.ui.label
+import com.ks.expense.reminders.ReminderSettings
+import com.ks.expense.reminders.rememberReminderSwitch
 import com.ks.expense.ui.money
 import com.ks.utility.applock.wipe
 import com.ks.utility.appupdate.AppUpdate
@@ -97,10 +101,13 @@ private const val BACKUP_TYPE = "application/octet-stream"
  */
 private val RELEASES_PAGE = "https://github.com/${REPO.owner}/${REPO.name}/releases"
 
-/** Settings: language, categories, your data (export, back up, restore) and app updates. */
+/**
+ * Settings: language, appearance, reminders, currency, categories, your data (export, back up, restore) and
+ * app updates. [notificationsAllowed]: as the phone's settings were when the app came to the front.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
+fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -141,7 +148,13 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         report {
-            val count = store.exportCsv(uri, ZoneId.systemDefault()) { resources.categoryLabel(it) }
+            val count = store.exportCsv(
+                uri,
+                ZoneId.systemDefault(),
+                category = resources::categoryLabel,
+                type = { resources.getString(it.label()) },
+                account = resources::accountLabel,
+            )
             resources.getQuantityString(R.plurals.data_exported, count, count)
         }
     }
@@ -214,6 +227,21 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item { Section(stringResource(R.string.common_language)) }
             item { LanguageChoice() }
+
+            item { Section(stringResource(R.string.settings_appearance)) }
+            item {
+                val theme by store.settings.themeMode.collectAsState()
+                ThemeChoice(theme) {
+                    store.settings.setThemeMode(it)
+                    it.apply()
+                }
+            }
+
+            item { Section(stringResource(R.string.reminders_title)) }
+            item {
+                val on by store.settings.reminders.collectAsState()
+                ReminderSettings(on, notificationsAllowed, rememberReminderSwitch())
+            }
 
             item { Section(stringResource(R.string.settings_currency)) }
             item {

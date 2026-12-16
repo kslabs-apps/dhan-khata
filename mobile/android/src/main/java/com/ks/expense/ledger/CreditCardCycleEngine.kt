@@ -11,6 +11,8 @@ data class CreditCard(
     val creditLimitMinor: Long,
     val statementDay: Int,
     val dueDay: Int,
+    /** Owed when the card was added to the app (below zero: paid too much). It counts as billed from the start. */
+    val openingOwedMinor: Long = 0,
 )
 
 data class CardStatus(
@@ -24,9 +26,10 @@ data class CardStatus(
     val totalOutstandingMinor: Long,
     /** Charged since the last statement. */
     val unbilledMinor: Long,
-    /** Not charged yet, but held back from the limit by running EMIs. */
-    val blockedEmiPrincipalMinor: Long,
-    /** Share of the limit in use, in hundredths of a percent (10000 is all of it); null without a limit. */
+    /**
+     * Share of the limit that the charges use, in hundredths of a percent (10000 is all of it); null
+     * without a limit. What a bank holds back for the rest of an EMI only the bank knows, so it is not in it.
+     */
     val utilizationBps: Long?,
 )
 
@@ -34,14 +37,11 @@ data class CardStatus(
 object CreditCardCycleEngine {
     private val CHARGES = setOf(TxType.EXPENSE, TxType.EMI_PAYMENT)
 
-    /**
-     * [entries] may hold any transactions: only this card's in its own currency count.
-     * [blockedEmiPrincipalMinor] is the principal still to come of active EMIs on this card.
-     */
-    fun status(card: CreditCard, entries: Iterable<LedgerEntry>, blockedEmiPrincipalMinor: Long, today: LocalDate): CardStatus {
+    /** [entries] may hold any transactions: only this card's in its own currency count. */
+    fun status(card: CreditCard, entries: Iterable<LedgerEntry>, today: LocalDate): CardStatus {
         val close = lastClose(card.statementDay, today)
-        var chargedToClose = 0L
-        var charged = 0L
+        var chargedToClose = card.openingOwedMinor
+        var charged = card.openingOwedMinor
         var paid = 0L
         for (e in entries) {
             if (e.currency != card.currency) continue
@@ -61,12 +61,11 @@ object CreditCardCycleEngine {
             billedUnpaidDueMinor = due,
             totalOutstandingMinor = outstanding,
             unbilledMinor = maxOf(0, outstanding - due),
-            blockedEmiPrincipalMinor = blockedEmiPrincipalMinor,
             utilizationBps = if (card.creditLimitMinor <= 0) {
                 null
             } else {
-                BigInteger.valueOf(outstanding).add(BigInteger.valueOf(blockedEmiPrincipalMinor))
-                    .multiply(BigInteger.valueOf(10_000)).divide(BigInteger.valueOf(card.creditLimitMinor)).longValueExact()
+                BigInteger.valueOf(outstanding).multiply(BigInteger.valueOf(10_000))
+                    .divide(BigInteger.valueOf(card.creditLimitMinor)).longValueExact()
             },
         )
     }
@@ -77,10 +76,14 @@ object CreditCardCycleEngine {
         return if (thisMonth.isAfter(today)) YearMonth.from(today).minusMonths(1).day(statementDay) else thisMonth
     }
 
-    /** The due day in the statement's own month when it comes after the statement day, otherwise in the next month. */
+    /**
+     * The due day in the statement's own month when it comes after the statement, otherwise in the next
+     * month. Also when only the short month puts both on one day (bill on the 30th, due on the 31st, in February).
+     */
     fun dueDate(lastClose: LocalDate, statementDay: Int, dueDay: Int): LocalDate {
         val month = YearMonth.from(lastClose)
-        return (if (dueDay <= statementDay) month.plusMonths(1) else month).day(dueDay)
+        val same = month.day(dueDay)
+        return if (dueDay > statementDay && same.isAfter(lastClose)) same else month.plusMonths(1).day(dueDay)
     }
 }
 

@@ -1,5 +1,12 @@
+# 2026-12-17
+
+* **Creation**: [Self-test](self-test.md): `KsSelfTestSuite` uses the DEV build through its screens; `selftest-required.json` has its steps and `release.yml` runs it (`self-test: "android"`). Test-only dependency: ks-utility's `com.ks:utility-selftest`.
+* **Update**: Line heights of 1.5 in the theme, because Material's large styles are below the 1.3 that the suite's design asks for Hindi.
+
 # 2026-12-16
 
+* **Creation**: [Reminders](reminders.md) of card bills and EMIs, offline, with Android's own `JobScheduler` instead of the approved `androidx.work`. New permissions: `POST_NOTIFICATIONS` (asked only when the user turns reminders on) and `RECEIVE_BOOT_COMPLETED`.
+* **Update**: [Build plan v2](plan-v2.md) section 3 rewritten with the owner's decisions: Safe-to-Spend deferred, bank accounts apart from credit cards with an opening balance and their own dates, EMIs recorded with the exact typed amounts. It lists what was assumed and waits for the owner's confirmation. The screens are built: Home, People, Accounts, EMIs, Insights and quick add. No schema change (version 4), no new dependency.
 * **Update**: `ks-utility` moved to `v0.32.0` (`c0870a7`), which has the app-lock module. Workflows follow the suite's Kotlin pattern: one `ci.yml` (suite check, unit tests, lint, language files, offline check) for `main` and pull requests takes the place of `pr-check.yml` and `merge-to-prod.yml`; `release.yml` has the production rehearsal (`production-commit`) and `renamed-from: "KS Expense Manager"`.
 * **Update**: Display name updated to **Dhan Khata** / **धन खाता** (`Dhan Khata DEV` for debug and `-PksVariant=dev` `.dev` builds) while preserving `com.ks.expense`, existing database names, and Keystore aliases; trunk workflows (`pr-check.yml`, `merge-to-prod.yml`, `@release` callers, zero Mac CI on push/PR) added; first-half v2 builds, unit tests, lint, `ks-phone-36` `connectedDebugAndroidTest` (58/58), and `android-v0.5.4` -> v2 minified `.dev` upgrade verified.
 * **Creation**: [Progress](progress.md): the state of version 2 and the next step.

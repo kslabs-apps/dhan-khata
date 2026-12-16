@@ -6,7 +6,9 @@ import android.util.Log
 import com.ks.expense.data.ExpenseDatabase
 import com.ks.expense.data.ExpenseStore
 import com.ks.expense.lock.AppLock
+import com.ks.expense.reminders.Reminders
 import com.ks.expense.settings.AppSettings
+import com.ks.expense.settings.apply
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
@@ -14,6 +16,8 @@ import kotlin.concurrent.thread
 class ExpenseApp : Application() {
     /** The optional lock in front of the screens. */
     val lock: AppLock by lazy { AppLock(this) }
+
+    val settings: AppSettings by lazy { AppSettings(this) }
 
     /** The app's data once it is open, for a screen that must not wait. */
     @Volatile
@@ -25,7 +29,7 @@ class ExpenseApp : Application() {
      * opened; asking again tries again.
      */
     val store: ExpenseStore by lazy {
-        ExpenseStore(this, ExpenseDatabase.open(this), AppSettings(this)).also { openedStore = it }
+        ExpenseStore(this, ExpenseDatabase.open(this), settings).also { openedStore = it }
     }
 
     /** [store], or null when it cannot be opened now. */
@@ -39,14 +43,26 @@ class ExpenseApp : Application() {
         null
     }
 
+    fun setReminders(on: Boolean) {
+        settings.setReminders(on)
+        planReminders(again = true)
+    }
+
+    fun planReminders(again: Boolean = false) = Reminders.plan(this, settings.reminders.value, again)
+
     override fun onCreate() {
         super.onCreate()
+        settings.themeMode.value.apply()
         if (BuildConfig.DEBUG) {
             // Debug builds only: report disk or network work on the main thread and leaked files.
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build())
             StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().detectLeakedClosableObjects().detectLeakedSqlLiteObjects().penaltyLog().build())
         }
         // Open the database while the first frame is drawn, so the month's data is ready sooner.
-        thread(name = "open-database") { tryToOpen() }
+        thread(name = "open-database") {
+            tryToOpen()
+            // Normally planned already; not after the phone's data was cleared of jobs by a forced stop.
+            planReminders()
+        }
     }
 }

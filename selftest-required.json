@@ -1,0 +1,18 @@
+[
+  "permissions.offline",
+  "add.three-taps",
+  "accounts.bank",
+  "accounts.card-bill",
+  "people.iou",
+  "emi.exact-amounts",
+  "entry.edit-delete",
+  "insights.month-year",
+  "search.every-kind",
+  "reminders.offline",
+  "backup.round-trip",
+  "lock.pin",
+  "u1.language",
+  "u2.theme",
+  "u3.sizes",
+  "u4.upgrade"
+]

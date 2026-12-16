@@ -37,6 +37,7 @@ data class BackupData(
             accounts.all { it.name.isNotBlank() && it.openingBalanceMinor in -Money.MAX_MINOR..Money.MAX_MINOR && CURRENCY.matches(it.currency) } &&
             transactions.map { it.id }.areNames() && transactions.all { valid(it, accountTypes, categoryIds.toSet()) } &&
             cards.map { it.accountId }.areNames() && cards.all { valid(it, accountTypes) } &&
+            accounts.count { it.type == AccountType.CREDIT_CARD } == cards.size &&
             emiPlans.map { it.id }.areNames() && emiPlans.all { valid(it, accountTypes) } &&
             budgets.map { it.id }.areIds() && budgets.map { it.categoryId }.let { it.toSet().size == it.size } &&
             budgets.all { (it.categoryId == null || it.categoryId in categoryIds) && valid(it.amountMinor, it.currency) } &&
@@ -59,7 +60,7 @@ data class BackupData(
             card.statementDay in DAYS && card.dueDay in DAYS
 
     private fun valid(plan: EmiPlanEntity, accounts: Map<String, AccountType>) =
-        accounts[plan.sourceAccountId] in TxType.EMI_PAYMENT.accounts && valid(plan.principalMinor, plan.currency) &&
+        accounts[plan.sourceAccountId] in TxType.EMI_PAYMENT.accounts && plan.principalMinor in 0..Money.MAX_MINOR && CURRENCY.matches(plan.currency) &&
             Ledger.validAmount(plan.emiAmountMinor) && plan.annualInterestBps >= 0 && plan.totalMonths > 0 &&
             plan.paidMonths in 0..plan.totalMonths && plan.debitDay in DAYS
 
@@ -72,7 +73,7 @@ data class BackupData(
     private companion object {
         val CURRENCY = Regex("[A-Z]{3}")
 
-        /** Statement, due and debit days (specs/plan-v2.md): every month has them. */
-        val DAYS = 1..28
+        /** Statement, due and instalment days; a shorter month has its last day instead. */
+        val DAYS = 1..31
     }
 }

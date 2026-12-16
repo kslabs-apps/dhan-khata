@@ -10,15 +10,15 @@ class CsvTest {
         val out = StringBuilder()
         Csv.write(
             listOf(
-                Csv.Row(LocalDate.of(2026, 11, 24), 12_345_650, "INR", "Food", "Lunch"),
-                Csv.Row(LocalDate.of(2026, 11, 25), 500, "JPY", "खाना", ""),
+                Csv.Row(LocalDate.of(2026, 11, 24), 12_345_650, "INR", "Food", "Lunch", "Expense", "Cash"),
+                Csv.Row(LocalDate.of(2026, 11, 25), 500, "JPY", "", "", "Card bill", "Bank, main", "My card"),
             ),
             out,
         )
         assertEquals(
-            "\uFEFFdate,amount,currency,category,note\r\n" +
-                "2026-11-24,123456.50,INR,Food,Lunch\r\n" +
-                "2026-11-25,500,JPY,खाना,\r\n",
+            "\uFEFFdate,amount,currency,category,note,type,account,to_account\r\n" +
+                "2026-11-24,123456.50,INR,Food,Lunch,Expense,Cash,\r\n" +
+                "2026-11-25,500,JPY,,,Card bill,\"Bank, main\",My card\r\n",
             out.toString(),
         )
     }

@@ -3,12 +3,14 @@ package com.ks.expense.data
 import android.content.Context
 import android.net.Uri
 import com.ks.expense.BuildConfig
+import com.ks.expense.accounts.Overview
 import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupJson
 import com.ks.expense.backup.BackupRead
 import com.ks.expense.backup.Csv
 import com.ks.expense.backup.KsBackup
 import com.ks.expense.backup.readUpTo
+import com.ks.expense.ledger.TxType
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
 import com.ks.expense.recurring.SubscriptionCsv
@@ -16,6 +18,9 @@ import com.ks.expense.reports.Months
 import com.ks.expense.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
@@ -28,17 +33,26 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
     /** Everything that writes transactions. */
     val ledger = TransactionRepository(database.dao())
 
-    /** Writes every expense as CSV to [uri]; returns how many. */
-    suspend fun exportCsv(uri: Uri, zone: ZoneId, label: (Category) -> String): Int {
-        val categories = dao.allCategories().associateBy { it.id }
-        val expenses = dao.allExpenses()
-        val rows = expenses.map {
+    /** The accounts, cards, people and EMIs as of [today], again after every change. */
+    fun overview(today: LocalDate): Flow<Overview> =
+        combine(dao.accounts(), dao.cards(), dao.emiPlans(), dao.accountSumsFlow(), dao.cardEntries()) { accounts, cards, plans, sums, entries ->
+            Overview.build(accounts, cards, plans, sums, entries, today)
+        }.flowOn(Dispatchers.Default)
+
+    /** Writes every transaction as CSV to [uri]; returns how many. */
+    suspend fun exportCsv(uri: Uri, zone: ZoneId, category: (Category) -> String, type: (TxType) -> String, account: (AccountEntity) -> String): Int {
+        val categories = dao.allCategories().associate { it.id to category(it) }
+        val accounts = dao.allAccounts().associate { it.id to account(it) }
+        val rows = dao.allTransactions().map {
             Csv.Row(
-                date = Months.localDate(it.occurredAt, zone),
+                date = Months.localDate(it.occurredAtMs, zone),
                 amountMinor = it.amountMinor,
                 currency = it.currency,
-                category = categories[it.categoryId]?.let(label).orEmpty(),
-                note = it.note,
+                category = it.categoryId?.let(categories::get).orEmpty(),
+                note = it.note.orEmpty(),
+                type = type(it.txType),
+                account = accounts[it.accountId].orEmpty(),
+                toAccount = it.targetAccountId?.let(accounts::get).orEmpty(),
             )
         }
         val text = StringBuilder().also { Csv.write(rows, it) }.toString()
@@ -105,17 +119,22 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         }
     }
 
-    /** Adds a new expense; with [repeat], also a recurring rule whose next date is one cycle later. */
-    suspend fun addExpense(expense: Expense, repeat: Cycle?, zone: ZoneId) {
-        ledger.addExpense(expense)
+    /**
+     * Saves a new or changed transaction; a new expense with [repeat] also gets a recurring rule whose
+     * next date is one cycle later. Recurring expenses are paid from the default account, so only an
+     * expense from that one can repeat.
+     */
+    suspend fun save(entry: TransactionEntity, repeat: Cycle?, zone: ZoneId) {
+        require(repeat == null || (entry.txType == TxType.EXPENSE && entry.accountId == DefaultAccount.ID)) { "this cannot repeat" }
+        ledger.save(entry)
         if (repeat != null) {
-            val date = Months.localDate(expense.occurredAt, zone)
+            val date = Months.localDate(entry.occurredAtMs, zone)
             dao.insertRule(
                 RecurringRule(
-                    amountMinor = expense.amountMinor,
-                    currency = expense.currency,
-                    categoryId = expense.categoryId,
-                    note = expense.note,
+                    amountMinor = entry.amountMinor,
+                    currency = entry.currency,
+                    categoryId = entry.categoryId!!,
+                    note = entry.note.orEmpty(),
                     cycle = repeat.key,
                     anchorDay = date.dayOfMonth,
                     nextDue = Recurrence.next(date, repeat, date.dayOfMonth).toEpochDay(),

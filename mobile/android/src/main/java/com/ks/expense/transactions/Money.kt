@@ -39,6 +39,16 @@ object Money {
         return minor.takeIf { it in 1..MAX_MINOR }
     }
 
+    /** [parse] for a balance: nothing typed or 0 is zero, and a minus in front makes it negative. */
+    fun parseSigned(text: String, currency: String): Long? {
+        val trimmed = text.trim()
+        val negative = trimmed.startsWith('-') || trimmed.startsWith('−')
+        val body = if (negative) trimmed.drop(1).trim() else trimmed
+        if (body.isEmpty()) return if (negative) null else 0
+        if (INPUT.matches(body) && body.any { it == '0' } && body.all { it == '0' || it == '.' }) return 0
+        return parse(body, currency)?.let { if (negative) -it else it }
+    }
+
     /** The amount as the user would type it again: 25050 INR → "250.5", 10000 → "100". */
     fun toInput(minor: Long, currency: String): String =
         BigDecimal.valueOf(minor, fractionDigits(currency)).stripTrailingZeros().toPlainString()

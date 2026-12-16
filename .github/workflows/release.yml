@@ -60,4 +60,7 @@ jobs:
       test-tasks: ":mobile:android:testDebugUnitTest :mobile:android:checkLanguageFiles :mobile:android:checkNoInternetRelease :mobile:android:checkNoInternetPlay"
       ci-workflow: "ci.yml"
       ci-tested: "android"
+      # The DEV build of the same commit must pass its self-test on an emulator first (D61).
+      self-test: "android"
+      self-test-android-tasks: ":mobile:android:connectedDebugAndroidTest"
     secrets: inherit

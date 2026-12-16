@@ -13,12 +13,12 @@ A minimalist, privacy-first personal finance and expense tracker. All data stays
 | | |
 |---|---|
 | **Platform** | Android |
-| **Tech stack** | Kotlin, Jetpack Compose, Room |
+| **Tech stack** | Kotlin, Jetpack Compose, Room on SQLCipher |
 
 ## Stack
 
-- Kotlin, Jetpack Compose (Material 3), Room, SharedPreferences for the one setting (no DataStore, no chart library)
-- Package: `com.ks.expense`. Features: `transactions/`, `budgets/`, `reports/`
+- Kotlin, Jetpack Compose (Material 3), Room, SharedPreferences for the few settings (no DataStore, no chart library)
+- Package: `com.ks.expense`. Features: `accounts/`, `transactions/`, `ledger/`, `budgets/`, `reports/`, `recurring/`, `reminders/`, `lock/`, `backup/`
 - minSdk 26 · targetSdk latest stable
 
-What it does and the roadmap: [Build plan](plan.md).
+What it does: [Build plan v2](plan-v2.md), and [Build plan](plan.md) for version 0.5.

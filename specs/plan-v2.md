@@ -23,7 +23,7 @@ Preserves existing Kotlin, Jetpack Compose Material 3, Room 2.8.5 (KSP), `kotlin
 |---|---|---|
 | `net.zetetic:sqlcipher-android` | Class A SQLite database encryption at rest (mandatory per `KS-Suite/specs/architecture-standards.md`) | Paired with `AndroidKeystoreKeyWrapper` |
 | `androidx.biometric:biometric` | Native `BiometricPrompt` overlay for PIN / Pattern unlock | Same library already used in `ks-vault` |
-| `androidx.work:work-runtime-ktx` | Offline daily WorkManager checks for due Credit Card bills, EMIs, and IOUs | Zero network constraints |
+| `androidx.work:work-runtime-ktx` (approved, **not used**) | Offline daily check for due card bills and EMIs | Android's own `JobScheduler` does it without a library and without its `ACCESS_NETWORK_STATE` permission: [Reminders](reminders.md) |
 
 **Explicitly Omitted (YAGNI / Minimal APK):** No `NavigationCompose` (use lightweight Compose state enum/sealed tab state) and no `DataStore` (reuse existing settings store + Keystore-wrapped `EncryptedPrefs` / JSON config, keeping APK < 5 MB).
 
@@ -86,8 +86,8 @@ data class AccountEntity(
 data class CreditCardMetaEntity(
     @PrimaryKey @ColumnInfo(name = "account_id") val accountId: String,
     @ColumnInfo(name = "credit_limit_minor") val creditLimitMinor: Long,
-    @ColumnInfo(name = "statement_day") val statementDay: Int, // clamped 1..28
-    @ColumnInfo(name = "due_day") val dueDay: Int,             // clamped 1..28 (rolls to next month if <= statementDay)
+    @ColumnInfo(name = "statement_day") val statementDay: Int, // 1..31, a shorter month: its last day
+    @ColumnInfo(name = "due_day") val dueDay: Int,             // 1..31; next month if <= statementDay
 )
 
 @Entity(
@@ -104,7 +104,7 @@ data class EmiPlanEntity(
     @ColumnInfo(name = "emi_amount_minor") val emiAmountMinor: Long,
     @ColumnInfo(name = "total_months") val totalMonths: Int,
     @ColumnInfo(name = "paid_months") val paidMonths: Int,
-    @ColumnInfo(name = "debit_day") val debitDay: Int, // clamped 1..28
+    @ColumnInfo(name = "debit_day") val debitDay: Int, // 1..31, as above
     @ColumnInfo(name = "next_due_epoch_day") val nextDueEpochDay: Long,
     @ColumnInfo(name = "auto_log_on_due") val autoLogOnDue: Boolean = false,
     val status: EmiStatus = EmiStatus.ACTIVE,
@@ -141,25 +141,47 @@ data class TransactionEntity(
 
 ---
 
-## 3. Domain Calculation Rules (Pure Kotlin, 100% JVM Tested)
+## 3. Money rules (plain Kotlin, `ledger/` and `accounts/`, tested on the JVM)
 
-1. **Credit Card Billing Cycle (`CreditCardCycleEngine`):**
-   - Resolve `lastClose` using `min(statementDay, month.lengthOfMonth())` relative to `today`.
-   - Resolve `nextDueDate`: if `dueDay <= statementDay`, due date lies in **`lastClose.plusMonths(1)`**; otherwise same month as `lastClose`.
-   - `allChargesUpToClose = sum(EXPENSE + EMI_PAYMENT on card where epochDay <= lastClose)`
-   - `allCreditsAndBills = sum(CARD_BILL + CARD_REFUND on card across all time)`
-   - **`billedUnpaidDue = max(0L, allChargesUpToClose - allCreditsAndBills)`** (preserves unpaid carry-over across cycles).
-   - `totalCardOutstanding = max(0L, allChargesAllTime - allCreditsAndBills)`
-   - `unbilledSpend = max(0L, totalCardOutstanding - billedUnpaidDue)`
-   - `blockedEmiPrincipal = sum(remainingPrincipalMinor for ACTIVE EMIs whose sourceAccountId == card.id)`
-   - **`creditUtilizationPct = ((totalCardOutstanding + blockedEmiPrincipal) * 100.0) / creditLimitMinor`**
-2. **EMI Amortization & Reminders (`EmiAmortizationEngine`, `EmiAndDueReminderWorker`):**
-   - Standard reducing-balance monthly formula when `annualInterestBps > 0`; `ceil(P / n)` when `0`.
-   - Daily WorkManager check handles `nextDueEpochDay <= todayEpochDay` across missed-day catch-ups safely without duplicating installments (`emiPlanId + installmentIndex` uniqueness guard).
-3. **Safe-to-Spend (`SafeToSpendCalculator`):**
-   - `sum(BANK_UPI + CASH current balances) - sum(billedCardDues) - sum(active EMIs due within 30 days on non-card/unbilled cycles)` (grouped per currency, defaulting to INR).
+Owner's decisions of 2026-12-16, which replace the first version of this section:
 
-**As built (2026-12-16, `ledger/`):** whole minor units and exact fractions only, never `Double`. Utilization is kept in basis points (hundredths of a percent). An instalment is rounded up to the next minor unit, also with interest, so that `n` instalments always cover the loan; a month's interest is rounded to the nearest minor unit. A day that a month does not have is its last day. `TRANSFER` is between bank and cash accounts; nothing is converted between currencies. Not built, because the rule needs a decision first: Safe-to-Spend (what "unbilled cycles" covers), how a card's opening balance counts in its bill, the last instalment's exact amount, and foreclosure.
+1. **Safe-to-Spend is deferred.** There is no calculator, no screen and no placeholder for it.
+2. **Bank accounts and credit cards are apart.** Each card has its own opening balance, bill date and due date.
+3. **An EMI is recorded as paid, with the exact amount the person types**, also the closing amount when it is closed early, as the bank or its app says. The app never calculates or rounds an EMI amount.
+
+**Credit cards (`CreditCardCycleEngine`).** Whole minor units only.
+
+- `lastClose`: the newest bill date that is not after today.
+- Due date: the due day after `lastClose`, in the same month when the due day comes after the bill day, otherwise in the next month.
+- Charged: the opening balance, every `EXPENSE` and every `EMI_PAYMENT` on the card. Credits: every `CARD_BILL` and `CARD_REFUND`.
+- **To pay now** = what was charged up to `lastClose`, less all credits, never below zero. An unpaid older bill stays in it.
+- **Owed in all** = everything charged, less all credits, never below zero. **Not billed yet** = the difference of the two.
+- Part of the limit used = owed in all / limit, in hundredths of a percent; none without a limit.
+
+**EMIs (`EmiSchedule`).** Months only, no money. A recorded payment is an `EMI_PAYMENT` transaction with the typed amount; it moves the plan to the next instalment. Its id is made from the plan and the instalment's number, so the same instalment cannot be recorded twice. Only the newest payment of a plan can be deleted, which moves the plan back. Closing early records one payment with the typed amount and ends the plan; deleting that payment opens it again. Deleting a plan keeps its payments in the spending.
+
+**Assumed, for the owner to confirm:**
+
+| Question | Built as |
+|---|---|
+| Bill, due and EMI days 29 to 31 | Allowed; a shorter month uses its last day. If that puts the due date on the bill date, it is in the next month |
+| A card's opening balance | What was owed when the card was added. It counts as already billed, so it is part of "To pay now" from the first day |
+| The rest of an EMI and the card's limit | Not in the used limit: only the bank knows what it holds back. The screen says so |
+| Instalments paid before the EMI was added | Only counted; no transactions and no spending are made for them |
+| The instalment typed for a plan | Only fills in the amount field of the next payment, where it can be changed |
+| Due dates of loans to and from people | None: database version 4 has no field for them, so there are no reminders for them |
+| Recurring expenses | Always paid from the first account ("Cash"); Repeat is offered only there, because a rule has no account in version 4 |
+| Cash | Listed with the bank accounts |
+
+Columns of version 4 that nothing uses: `emi_plans.annual_interest_bps`, `emi_plans.auto_log_on_due`.
+
+### Screens (`ui/`)
+
+Bottom bar: **Home** (a month's spending, the budget, what is to pay within 7 days or late, the entries), **People** (who owes whom), **Accounts** (bank accounts with cash, then credit cards), **EMIs**, **Insights** (a month or the financial year April to March next to the time before, spending by month and by category with its budgets). Search and Settings are in every tab's top bar, and **+** opens quick add: amount, category, Save, so an expense takes three taps. The kind "Expense" is chosen first; the other kinds show up when there are accounts for them. An account, a card, a person and an EMI each have a page with their entries and actions. Theme (as the phone, light, dark) is in Settings.
+
+The CSV export has every entry. Its first five columns are those of the earlier versions; `type`, `account` and `to_account` come after them.
+
+Every screen has previews in English and Hindi, light and dark, and on a small phone with large text (`src/debug/.../ui/Previews.kt`).
 
 ---
 
@@ -178,7 +200,6 @@ data class TransactionEntity(
 
 ## 5. Phased Execution Plan (For `android-phone` Worker Once Activated)
 
-`ks-expense-manager` stays **paused (`D40`)** until explicitly activated by the owner.
 - **Phase 1 (`ks-utility`):** Extract `com.ks:utility-applock-android` from `ks-vault` (with reboot-safe lockout & background KDF tests), add `specs/issues.md` in `ks-expense-manager`.
-- **Phase 2 (`ks-expense-manager` Domain + DB):** Implement Room DB v4 (`MIGRATION_3_4` + `MigrationTest`), SQLCipher key wrapping, `CreditCardCycleEngine`, `EmiAmortizationEngine`, `SafeToSpendCalculator`, and 100% JVM unit tests.
-- **Phase 3 (`ks-expense-manager` Compose UI + WorkManager + AVD):** Implement LockGate, Home/People/Cards&EMIs/Insights tabs, Quick-Add 2-tap sheet, EN/HI `lang/{en,hi}.json`, `.ksbackup`/CSV export, `EmiAndDueReminderWorker`, and verify via `./scripts/quiet-build.sh ./gradlew :mobile:android:testDebugUnitTest` + headless `scripts/test-android-bg.sh --avd phone`.
+- **Phase 2 (`ks-expense-manager` Domain + DB):** Implement Room DB v4 (`MIGRATION_3_4` + `MigrationTest`), SQLCipher key wrapping, `CreditCardCycleEngine`, `EmiSchedule`, and JVM unit tests.
+- **Phase 3 (`ks-expense-manager` Compose UI + reminders + AVD):** Implement LockGate, the Home/People/Accounts/EMIs/Insights tabs, the Quick-Add sheet, EN/HI `lang/{en,hi}.json`, `.ksbackup`/CSV export, the [reminders](reminders.md), and verify via `./scripts/quiet-build.sh ./gradlew :mobile:android:testDebugUnitTest` + headless `scripts/test-android-bg.sh --avd phone`.

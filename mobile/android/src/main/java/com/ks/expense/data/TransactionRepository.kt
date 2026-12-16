@@ -1,6 +1,8 @@
 package com.ks.expense.data
 
 import com.ks.expense.ledger.BalanceKey
+import com.ks.expense.ledger.EmiSchedule
+import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.Ledger
 import com.ks.expense.ledger.LedgerDay
 import com.ks.expense.ledger.TxType
@@ -22,23 +24,8 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
         return entry.id
     }
 
-    /** Changes what the expense screens can change; the account it was paid from stays. */
-    suspend fun updateExpense(expense: Expense) {
-        val day = LedgerDay.of(expense.occurredAt, zone())
-        dao.updateExpense(
-            id = expense.id,
-            amountMinor = expense.amountMinor,
-            currency = expense.currency,
-            categoryId = expense.categoryId,
-            note = expense.note,
-            occurredAtMs = expense.occurredAt,
-            epochDay = day.epochDay,
-            yearMonth = day.yearMonth,
-            financialYear = day.financialYear,
-        )
-    }
-
-    suspend fun delete(id: String) = dao.deleteTransaction(id)
+    /** Deletes a transaction; false when it is an EMI payment with later ones after it ([ExpenseDao.deleteEntry]). */
+    suspend fun delete(id: String): Boolean = dao.deleteEntry(id)
 
     /** Saves a transaction of any type, new or changed. Throws when its accounts or amount do not fit its type. */
     suspend fun save(entry: TransactionEntity) {
@@ -48,7 +35,56 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
             "${entry.txType} does not fit these accounts"
         }
         require(Ledger.validAmount(entry.amountMinor)) { "not an amount" }
+        require(entry.categoryId != null || entry.txType != TxType.EXPENSE) { "an expense has a category" }
         dao.saveTransaction(derived(entry, zone()))
+    }
+
+    /** Records the next instalment of [planId] as paid, with the amount the person typed. */
+    suspend fun payInstalment(planId: String, accountId: String, amountMinor: Long, occurredAtMs: Long, now: Long = System.currentTimeMillis()) =
+        payEmi(planId, accountId, amountMinor, occurredAtMs, now) { plan ->
+            plan.at(EmiSchedule.afterPaid(plan.progress)) to EmiSchedule.transactionId(plan.id, plan.paidMonths + 1)
+        }
+
+    /** Closes the EMI early, with the closing amount the bank gave. */
+    suspend fun closeEmi(planId: String, accountId: String, amountMinor: Long, occurredAtMs: Long, now: Long = System.currentTimeMillis()) =
+        payEmi(planId, accountId, amountMinor, occurredAtMs, now) { plan ->
+            check(plan.status == EmiStatus.ACTIVE) { "not running" }
+            plan.copy(status = EmiStatus.FORECLOSED) to EmiSchedule.closingId(plan.id)
+        }
+
+    private suspend fun payEmi(
+        planId: String,
+        accountId: String,
+        amountMinor: Long,
+        occurredAtMs: Long,
+        now: Long,
+        step: (EmiPlanEntity) -> Pair<EmiPlanEntity, String>,
+    ) {
+        val type = requireNotNull(dao.account(accountId)) { "no such account" }.type
+        require(Ledger.allowed(TxType.EMI_PAYMENT, type, null)) { "an EMI is not paid from this account" }
+        require(Ledger.validAmount(amountMinor)) { "not an amount" }
+        val zone = zone()
+        dao.recordEmiPayment(planId) { plan ->
+            val (after, id) = step(plan)
+            after to derived(
+                TransactionEntity(
+                    id = id,
+                    txType = TxType.EMI_PAYMENT,
+                    amountMinor = amountMinor,
+                    currency = plan.currency,
+                    accountId = accountId,
+                    emiPlanId = plan.id,
+                    countsTowardSpend = true,
+                    occurredAtMs = occurredAtMs,
+                    epochDay = 0,
+                    yearMonth = "",
+                    financialYear = "",
+                    note = plan.title,
+                    createdAtEpochMs = now,
+                ),
+                zone,
+            )
+        }
     }
 
     /** Every account's balance per currency: its opening balance and its transactions, summed by the database. */
