@@ -1,6 +1,8 @@
 package com.ks.expense.data
 
 import com.ks.expense.ledger.BalanceKey
+import com.ks.expense.ledger.EmiSchedule
+import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.Ledger
 import com.ks.expense.ledger.LedgerDay
 import com.ks.expense.ledger.TxType
@@ -22,33 +24,72 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
         return entry.id
     }
 
-    /** Changes what the expense screens can change; the account it was paid from stays. */
-    suspend fun updateExpense(expense: Expense) {
-        val day = LedgerDay.of(expense.occurredAt, zone())
-        dao.updateExpense(
-            id = expense.id,
-            amountMinor = expense.amountMinor,
-            currency = expense.currency,
-            categoryId = expense.categoryId,
-            note = expense.note,
-            occurredAtMs = expense.occurredAt,
-            epochDay = day.epochDay,
-            yearMonth = day.yearMonth,
-            financialYear = day.financialYear,
-        )
-    }
+    /** Deletes a transaction; false when it is an EMI payment with later ones after it ([ExpenseDao.deleteEntry]). */
+    suspend fun delete(id: String): Boolean = dao.deleteEntry(id)
 
-    suspend fun delete(id: String) = dao.deleteTransaction(id)
-
-    /** Saves a transaction of any type, new or changed. Throws when its accounts or amount do not fit its type. */
-    suspend fun save(entry: TransactionEntity) {
+    /** Saves a transaction of any type, new or changed, and [rule] with it. Throws when its accounts or amount do not fit its type. */
+    suspend fun save(entry: TransactionEntity, rule: RecurringRule? = null) {
         val account = requireNotNull(dao.account(entry.accountId)) { "no such account" }
         val target = entry.targetAccountId?.let { requireNotNull(dao.account(it)) { "no such target account" } }
         require(Ledger.allowed(entry.txType, account.type, target?.type) && entry.accountId != entry.targetAccountId) {
             "${entry.txType} does not fit these accounts"
         }
         require(Ledger.validAmount(entry.amountMinor)) { "not an amount" }
-        dao.saveTransaction(derived(entry, zone()))
+        require(entry.categoryId != null || entry.txType != TxType.EXPENSE) { "an expense has a category" }
+        dao.saveTransaction(derived(entry, zone()), rule)
+    }
+
+    /**
+     * Records the instalment after the first [paidBefore] of [planId] as paid, with the amount the person typed.
+     * When it is recorded already (a form that was saved twice), it only takes the new amount, account and date.
+     */
+    suspend fun payInstalment(planId: String, paidBefore: Int, accountId: String, amountMinor: Long, occurredAtMs: Long, now: Long = System.currentTimeMillis()) =
+        payEmi(planId, accountId, amountMinor, occurredAtMs, now) { plan ->
+            check(plan.paidMonths >= paidBefore) { "an earlier instalment is not recorded" }
+            val after = if (plan.paidMonths > paidBefore) plan else plan.at(EmiSchedule.afterPaid(plan.progress))
+            after to EmiSchedule.transactionId(plan.id, paidBefore + 1)
+        }
+
+    /** Closes the EMI early, with the closing amount the bank gave. Closed already, its closing payment only takes the new values. */
+    suspend fun closeEmi(planId: String, accountId: String, amountMinor: Long, occurredAtMs: Long, now: Long = System.currentTimeMillis()) =
+        payEmi(planId, accountId, amountMinor, occurredAtMs, now) { plan ->
+            check(plan.status != EmiStatus.COMPLETED) { "not running" }
+            plan.copy(status = EmiStatus.FORECLOSED) to EmiSchedule.closingId(plan.id)
+        }
+
+    private suspend fun payEmi(
+        planId: String,
+        accountId: String,
+        amountMinor: Long,
+        occurredAtMs: Long,
+        now: Long,
+        step: (EmiPlanEntity) -> Pair<EmiPlanEntity, String>,
+    ) {
+        val type = requireNotNull(dao.account(accountId)) { "no such account" }.type
+        require(Ledger.allowed(TxType.EMI_PAYMENT, type, null)) { "an EMI is not paid from this account" }
+        require(Ledger.validAmount(amountMinor)) { "not an amount" }
+        val zone = zone()
+        dao.recordEmiPayment(planId) { plan ->
+            val (after, id) = step(plan)
+            after to derived(
+                TransactionEntity(
+                    id = id,
+                    txType = TxType.EMI_PAYMENT,
+                    amountMinor = amountMinor,
+                    currency = plan.currency,
+                    accountId = accountId,
+                    emiPlanId = plan.id,
+                    countsTowardSpend = true,
+                    occurredAtMs = occurredAtMs,
+                    epochDay = 0,
+                    yearMonth = "",
+                    financialYear = "",
+                    note = plan.title,
+                    createdAtEpochMs = now,
+                ),
+                zone,
+            )
+        }
     }
 
     /** Every account's balance per currency: its opening balance and its transactions, summed by the database. */
@@ -66,6 +107,12 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
 
     companion object {
         fun newId(): String = UUID.randomUUID().toString()
+
+        /**
+         * The number that goes with the id of a form, for a row whose key is a number: always the same for the
+         * same id, so that saving again never adds it twice. 47 bits, far above the numbers the database gives.
+         */
+        fun numberOf(id: String): Long = UUID.nameUUIDFromBytes(id.toByteArray()).mostSignificantBits ushr 17
 
         /** [expense] as a transaction from the default account. */
         fun expenseEntry(expense: Expense, zone: ZoneId): TransactionEntity = derived(

@@ -1,14 +1,18 @@
 package com.ks.expense.data
 
 import android.content.Context
+import android.database.SQLException
 import android.net.Uri
+import android.util.Log
 import com.ks.expense.BuildConfig
+import com.ks.expense.accounts.Overview
 import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupJson
 import com.ks.expense.backup.BackupRead
 import com.ks.expense.backup.Csv
 import com.ks.expense.backup.KsBackup
 import com.ks.expense.backup.readUpTo
+import com.ks.expense.ledger.TxType
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
 import com.ks.expense.recurring.SubscriptionCsv
@@ -16,10 +20,15 @@ import com.ks.expense.reports.Months
 import com.ks.expense.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** The database plus the file work (export, backup, restore) through the Storage Access Framework. */
 class ExpenseStore(private val context: Context, val database: ExpenseDatabase, val settings: AppSettings) {
@@ -28,17 +37,55 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
     /** Everything that writes transactions. */
     val ledger = TransactionRepository(database.dao())
 
-    /** Writes every expense as CSV to [uri]; returns how many. */
-    suspend fun exportCsv(uri: Uri, zone: ZoneId, label: (Category) -> String): Int {
-        val categories = dao.allCategories().associateBy { it.id }
-        val expenses = dao.allExpenses()
-        val rows = expenses.map {
+    /**
+     * Writes to the database, to the end even when the screen goes away. False when the phone could not
+     * save it (its storage is full, say): then nothing of it was saved, because [block] is one transaction.
+     */
+    suspend fun write(block: suspend () -> Unit): Boolean {
+        val saved = withContext(NonCancellable) {
+            try {
+                block()
+                true
+            } catch (e: SQLException) {
+                // The kind of failure only: a message could name what is in the database.
+                Log.e("KsExpense", "Not saved: ${e.javaClass.simpleName}")
+                false
+            }
+        }
+        // A form that is gone has nothing to close any more.
+        currentCoroutineContext().ensureActive()
+        return saved
+    }
+
+    /** The accounts, cards, people and EMIs as of [today], again after every change. */
+    fun overview(today: LocalDate): Flow<Overview> =
+        combine(accounts(), dao.cards(), dao.emiPlans(), dao.accountSumsFlow(), dao.cardEntries()) { accounts, cards, plans, sums, entries ->
+            Overview.build(accounts, cards, plans, sums, entries, today)
+        }.flowOn(Dispatchers.Default)
+
+    /**
+     * The first account ("Cash") is made in rupees before the person picks a currency. While it has no opening
+     * balance its currency says nothing about money in it, so it is the default currency then. Shown only:
+     * every entry keeps its own currency, and balances are kept per currency.
+     */
+    private fun accounts(): Flow<List<AccountEntity>> = combine(dao.accounts(), settings.defaultCurrency) { accounts, currency ->
+        accounts.map { DefaultAccount.shown(it, currency) }
+    }
+
+    /** Writes every transaction as CSV to [uri]; returns how many. */
+    suspend fun exportCsv(uri: Uri, zone: ZoneId, category: (Category) -> String, type: (TxType) -> String, account: (AccountEntity) -> String): Int {
+        val categories = dao.allCategories().associate { it.id to category(it) }
+        val accounts = dao.allAccounts().associate { it.id to account(it) }
+        val rows = dao.allTransactions().map {
             Csv.Row(
-                date = Months.localDate(it.occurredAt, zone),
+                date = Months.localDate(it.occurredAtMs, zone),
                 amountMinor = it.amountMinor,
                 currency = it.currency,
-                category = categories[it.categoryId]?.let(label).orEmpty(),
-                note = it.note,
+                category = it.categoryId?.let(categories::get).orEmpty(),
+                note = it.note.orEmpty(),
+                type = type(it.txType),
+                account = accounts[it.accountId].orEmpty(),
+                toAccount = it.targetAccountId?.let(accounts::get).orEmpty(),
             )
         }
         val text = StringBuilder().also { Csv.write(rows, it) }.toString()
@@ -105,44 +152,47 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         }
     }
 
-    /** Adds a new expense; with [repeat], also a recurring rule whose next date is one cycle later. */
-    suspend fun addExpense(expense: Expense, repeat: Cycle?, zone: ZoneId) {
-        ledger.addExpense(expense)
-        if (repeat != null) {
-            val date = Months.localDate(expense.occurredAt, zone)
-            dao.insertRule(
-                RecurringRule(
-                    amountMinor = expense.amountMinor,
-                    currency = expense.currency,
-                    categoryId = expense.categoryId,
-                    note = expense.note,
-                    cycle = repeat.key,
-                    anchorDay = date.dayOfMonth,
-                    nextDue = Recurrence.next(date, repeat, date.dayOfMonth).toEpochDay(),
-                    createdAt = System.currentTimeMillis(),
-                ),
+    /**
+     * Saves a new or changed transaction; a new expense with [repeat] also gets a recurring rule whose
+     * next date is one cycle later. Recurring expenses are paid from the default account, so only an
+     * expense from that one can repeat. Saved again, the same entry never gets a second rule.
+     */
+    suspend fun save(entry: TransactionEntity, repeat: Cycle?, zone: ZoneId) {
+        require(repeat == null || (entry.txType == TxType.EXPENSE && entry.accountId == DefaultAccount.ID)) { "this cannot repeat" }
+        val rule = repeat?.let {
+            val date = Months.localDate(entry.occurredAtMs, zone)
+            RecurringRule(
+                id = TransactionRepository.numberOf(entry.id),
+                amountMinor = entry.amountMinor,
+                currency = entry.currency,
+                categoryId = entry.categoryId!!,
+                note = entry.note.orEmpty(),
+                cycle = repeat.key,
+                anchorDay = date.dayOfMonth,
+                nextDue = Recurrence.next(date, repeat, date.dayOfMonth).toEpochDay(),
+                createdAt = System.currentTimeMillis(),
             )
         }
+        ledger.save(entry, rule)
     }
 
     /** Recurring rules from ks-tv-launcher's subscriptions, each starting on its next date (never in the past). */
     suspend fun importSubscriptions(rows: List<SubscriptionCsv.Row>, categoryId: Long, today: LocalDate): Int {
         val now = System.currentTimeMillis()
-        rows.forEach { row ->
+        val rules = rows.map { row ->
             val anchor = row.nextDue.dayOfMonth
-            dao.insertRule(
-                RecurringRule(
-                    amountMinor = row.amountMinor,
-                    currency = row.currency,
-                    categoryId = categoryId,
-                    note = row.name,
-                    cycle = row.cycle.key,
-                    anchorDay = anchor,
-                    nextDue = Recurrence.rollForward(row.nextDue, row.cycle, anchor, today).toEpochDay(),
-                    createdAt = now,
-                ),
+            RecurringRule(
+                amountMinor = row.amountMinor,
+                currency = row.currency,
+                categoryId = categoryId,
+                note = row.name,
+                cycle = row.cycle.key,
+                anchorDay = anchor,
+                nextDue = Recurrence.rollForward(row.nextDue, row.cycle, anchor, today).toEpochDay(),
+                createdAt = now,
             )
         }
+        dao.insertRules(rules)
         return rows.size
     }
 

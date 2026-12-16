@@ -30,13 +30,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -45,15 +48,20 @@ import androidx.compose.ui.unit.dp
 import com.ks.expense.R
 import com.ks.expense.data.Category
 import com.ks.expense.data.RecurringRule
+import com.ks.expense.transactions.AMOUNT_LENGTH
 import com.ks.expense.transactions.Money
+import com.ks.expense.transactions.limited
+import com.ks.expense.ui.SaveFailed
 import com.ks.expense.ui.appLocale
 import com.ks.expense.ui.categoryLabel
 import com.ks.expense.ui.money
+import com.ks.expense.ui.rememberSaving
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.flow.Flow
 
 @Composable
 fun cycleLabel(cycle: Cycle?): String = stringResource(
@@ -83,15 +91,18 @@ fun ruleSummary(rule: RecurringRule): String =
 fun RecurringDialog(
     rule: RecurringRule,
     categories: List<Category>,
-    onSave: (RecurringRule) -> Unit,
+    onSave: suspend (RuleEdit) -> Boolean,
     onDelete: (RecurringRule) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val saving = rememberSaving()
     var amountText by rememberSaveable { mutableStateOf(Money.toInput(rule.amountMinor, rule.currency)) }
     var categoryId by rememberSaveable { mutableLongStateOf(rule.categoryId) }
     var note by rememberSaveable { mutableStateOf(rule.note) }
     var cycle by rememberSaveable { mutableStateOf(Cycle.parse(rule.cycle) ?: Cycle.MONTHLY) }
-    var nextDue by rememberSaveable { mutableLongStateOf(rule.nextDue) }
+    var pickedDue by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pickedFrom by rememberSaveable { mutableStateOf<Long?>(null) }
+    val nextDue = pickedDue ?: rule.nextDue
     var active by rememberSaveable { mutableStateOf(rule.active) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -103,15 +114,16 @@ fun RecurringDialog(
         title = { Text(stringResource(R.string.recurring_edit)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SaveFailed(saving)
                 OutlinedTextField(
                     value = amountText,
-                    onValueChange = { amountText = it.take(20) },
+                    onValueChange = { amountText = it.limited(AMOUNT_LENGTH) },
                     label = { Text(stringResource(R.string.expense_amount)) },
                     prefix = { Text(Money.symbol(rule.currency, appLocale()) + " ") },
                     singleLine = true,
                     isError = amount == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("rule-amount"),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     categories.filter { !it.hidden || it.id == rule.categoryId }.forEach { c ->
@@ -128,7 +140,7 @@ fun RecurringDialog(
                 }
                 OutlinedTextField(
                     value = note,
-                    onValueChange = { note = it.take(200) },
+                    onValueChange = { note = it.limited(200) },
                     label = { Text(stringResource(R.string.expense_note)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -152,22 +164,7 @@ fun RecurringDialog(
         confirmButton = {
             TextButton(
                 enabled = amount != null,
-                onClick = {
-                    val next = LocalDate.ofEpochDay(nextDue)
-                    // A new date sets the day of the month the rule keeps.
-                    val anchor = if (nextDue != rule.nextDue || cycle.key != rule.cycle) next.dayOfMonth else rule.anchorDay
-                    onSave(
-                        rule.copy(
-                            amountMinor = amount!!,
-                            categoryId = categoryId,
-                            note = note.trim(),
-                            cycle = cycle.key,
-                            anchorDay = anchor,
-                            nextDue = nextDue,
-                            active = active,
-                        ),
-                    )
-                },
+                onClick = { saving.start { onSave(RuleEdit(amount!!, categoryId, note.trim(), cycle, pickedDue, active, pickedFrom)) } },
             ) { Text(stringResource(R.string.common_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
@@ -184,7 +181,8 @@ fun RecurringDialog(
                     state.selectedDateMillis?.let {
                         val picked = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
                         // The next date is never in the past; today adds it the next time the app opens.
-                        nextDue = maxOf(picked, today).toEpochDay()
+                        pickedDue = maxOf(picked, today).toEpochDay()
+                        pickedFrom = rule.nextDue
                     }
                     pickingDate = false
                 }) { Text(stringResource(R.string.common_ok)) }
@@ -204,6 +202,20 @@ fun RecurringDialog(
     }
 }
 
+/** The [ImportDialog] as soon as it is known what is there already, so that no duplicate starts ticked. */
+@Composable
+fun SharedSubscriptions(
+    result: SubscriptionCsv.Result,
+    rules: Flow<List<RecurringRule>>,
+    categories: Flow<List<Category>>,
+    onImport: suspend (List<SubscriptionCsv.Row>, Long) -> Boolean,
+    onDismiss: () -> Unit,
+) {
+    val existing by remember { rules }.collectAsState(initial = null)
+    val choices by remember { categories }.collectAsState(initial = emptyList())
+    existing?.takeIf { choices.isNotEmpty() }?.let { ImportDialog(result, it, choices, onImport, onDismiss) }
+}
+
 /** Shared subscriptions from ks-tv-launcher: tick the ones to add as recurring expenses, pick their category. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -211,9 +223,10 @@ fun ImportDialog(
     result: SubscriptionCsv.Result,
     existing: List<RecurringRule>,
     categories: List<Category>,
-    onImport: (List<SubscriptionCsv.Row>, Long) -> Unit,
+    onImport: suspend (List<SubscriptionCsv.Row>, Long) -> Boolean,
     onDismiss: () -> Unit,
 ) {
+    val saving = rememberSaving()
     fun isDuplicate(row: SubscriptionCsv.Row) =
         existing.any { it.note == row.name && it.amountMinor == row.amountMinor && it.currency == row.currency && it.cycle == row.cycle.key }
     var ticked by rememberSaveable { mutableStateOf(result.rows.indices.filter { !isDuplicate(result.rows[it]) }) }
@@ -229,6 +242,7 @@ fun ImportDialog(
                 Text(stringResource(R.string.import_none))
             } else {
                 Column {
+                    SaveFailed(saving)
                     Text(stringResource(R.string.import_category), style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         visible.forEach { c ->
@@ -274,7 +288,7 @@ fun ImportDialog(
             if (result.rows.isNotEmpty()) {
                 TextButton(
                     enabled = ticked.isNotEmpty() && categoryId != null,
-                    onClick = { onImport(ticked.sorted().map { result.rows[it] }, categoryId!!) },
+                    onClick = { saving.start { onImport(ticked.sorted().map { result.rows[it] }, categoryId!!) } },
                 ) { Text(pluralStringResource(R.plurals.import_button, ticked.size, ticked.size)) }
             }
         },

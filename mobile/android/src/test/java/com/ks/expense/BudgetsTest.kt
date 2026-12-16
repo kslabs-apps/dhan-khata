@@ -4,7 +4,8 @@ import com.ks.expense.budgets.BudgetLevel
 import com.ks.expense.budgets.BudgetStatus
 import com.ks.expense.data.Budget
 import com.ks.expense.data.Category
-import com.ks.expense.reports.CategoryTotal
+import com.ks.expense.reports.GroupTotal
+import com.ks.expense.reports.SpendGroup
 import com.ks.expense.ui.barRows
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -40,18 +41,18 @@ class BudgetsTest {
 
     @Test fun barRowsAddBudgetedCategoriesWithoutSpending() {
         val rows = barRows(
-            listOf(CategoryTotal(1, "INR", 45_000, 100, 1f)),
+            listOf(GroupTotal(SpendGroup.InCategory(1), "INR", 45_000, 100, 1f)),
             mapOf(2L to Budget(1, 2, 200_000, "INR"), 1L to Budget(2, 1, 100_000, "INR")),
             mapOf(1L to food, 2L to bills, 3L to health),
         )
-        assertEquals(listOf(1L, 2L), rows.map { it.category.id })
+        assertEquals(listOf(1L, 2L), rows.map { it.category?.id })
         assertEquals(100_000L, rows[0].budget?.amountMinor)
         assertEquals(0L, rows[1].spentMinor)
     }
 
     @Test fun budgetInAnotherCurrencyDoesNotApply() {
         val rows = barRows(
-            listOf(CategoryTotal(1, "USD", 500, 100, 1f)),
+            listOf(GroupTotal(SpendGroup.InCategory(1), "USD", 500, 100, 1f)),
             mapOf(1L to Budget(1, 1, 100_000, "INR")),
             mapOf(1L to food),
         )

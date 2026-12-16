@@ -16,6 +16,16 @@ object Money {
 
     private val INPUT = Regex("""\d*(\.\d*)?""")
 
+    /**
+     * Groups as they are written in India (1,23,456) or the west (123,456), with one kind of separator. A
+     * comma anywhere else is no amount: "99,50" may mean 99.50, so it is never read as 9950.
+     */
+    private val GROUPED = Regex("""[1-9](?:\d?([, \u00A0\u202F])(?:\d{2}\1)*|\d{0,2}([, \u00A0\u202F])(?:\d{3}\2)*)\d{3}(?:\.\d*)?""")
+
+    /** "12,500" of a currency with three decimals may mean 12.500 as well as 12500. */
+    private val TWO_MEANINGS = Regex("""\d+,\d{3}""")
+    private val SEPARATORS = setOf(',', ' ', '\u00A0', '\u202F')
+
     /** Digits after the decimal point for [currency]: 2 for INR and USD, 0 for JPY, 3 for KWD. */
     fun fractionDigits(currency: String): Int =
         runCatching { Currency.getInstance(currency).defaultFractionDigits }.getOrNull()
@@ -23,13 +33,15 @@ object Money {
 
     /**
      * Reads what the user typed ("1,23,456.5", "99.50", ".5") as minor units of [currency].
-     * Null for empty, zero, negative, too many decimals, too large, or anything else.
+     * Null for empty, zero, negative, too many decimals, too large, wrong grouping, two meanings, or anything else.
      */
     fun parse(text: String, currency: String): Long? {
-        val cleaned = text.trim().filterNot { it == ',' || it == ' ' || it == ' ' }
+        val typed = text.trim()
+        val digits = fractionDigits(currency)
+        if (digits == 3 && TWO_MEANINGS.matches(typed)) return null
+        val cleaned = if (GROUPED.matches(typed)) typed.filterNot { it in SEPARATORS } else typed
         if (cleaned.isEmpty() || cleaned == "." || !INPUT.matches(cleaned)) return null
         val value = cleaned.toBigDecimalOrNull() ?: return null
-        val digits = fractionDigits(currency)
         if (value.stripTrailingZeros().scale() > digits) return null
         val minor = try {
             value.movePointRight(digits).setScale(0).longValueExact()
@@ -37,6 +49,16 @@ object Money {
             return null
         }
         return minor.takeIf { it in 1..MAX_MINOR }
+    }
+
+    /** [parse] for a balance: nothing typed or 0 is zero, and a minus in front makes it negative. */
+    fun parseSigned(text: String, currency: String): Long? {
+        val trimmed = text.trim()
+        val negative = trimmed.startsWith('-') || trimmed.startsWith('−')
+        val body = if (negative) trimmed.drop(1).trim() else trimmed
+        if (body.isEmpty()) return if (negative) null else 0
+        if (INPUT.matches(body) && body.any { it == '0' } && body.all { it == '0' || it == '.' }) return 0
+        return parse(body, currency)?.let { if (negative) -it else it }
     }
 
     /** The amount as the user would type it again: 25050 INR → "250.5", 10000 → "100". */

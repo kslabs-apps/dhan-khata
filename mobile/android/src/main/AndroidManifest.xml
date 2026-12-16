@@ -3,6 +3,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Reminders of bills and EMIs (specs/reminders.md): asked for only when the user turns them on. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The planned look at what is due stays after the phone restarts. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:name=".ExpenseApp"
         android:allowBackup="false"
@@ -32,6 +37,11 @@
                 <data android:mimeType="text/comma-separated-values" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".reminders.ReminderJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Per-app language on Android 8 to 12: AppCompat saves the user's choice. -->
         <service

@@ -9,6 +9,7 @@ import androidx.room.Update
 import androidx.room.Upsert
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
+import com.ks.expense.recurring.RuleEdit
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 import java.time.LocalTime
@@ -16,9 +17,20 @@ import java.time.ZoneId
 
 @Dao
 abstract class ExpenseDao {
-    /** Expenses with [from] ≤ time < [to] (UTC millis), newest first. */
-    @Query("$EXPENSES AND occurred_at_ms >= :from AND occurred_at_ms < :to ORDER BY $NEWEST_FIRST")
-    abstract fun between(from: Long, to: Long): Flow<List<Expense>>
+    /** Transactions with [from] ≤ time < [to] (UTC millis), newest first. */
+    @Query("SELECT * FROM transactions WHERE occurred_at_ms >= :from AND occurred_at_ms < :to ORDER BY $NEWEST_FIRST")
+    abstract fun between(from: Long, to: Long): Flow<List<TransactionEntity>>
+
+    /** One account's transactions, newest first. */
+    @Query("SELECT * FROM transactions WHERE account_id = :accountId OR target_account_id = :accountId ORDER BY $NEWEST_FIRST")
+    abstract fun ofAccount(accountId: String): Flow<List<TransactionEntity>>
+
+    /** One EMI's payments, newest first. */
+    @Query("SELECT * FROM transactions WHERE emi_plan_id = :planId ORDER BY $NEWEST_FIRST")
+    abstract fun ofEmiPlan(planId: String): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions WHERE id = :id")
+    abstract suspend fun transaction(id: String): TransactionEntity?
 
     @Query("$EXPENSES ORDER BY occurred_at_ms, created_at_epoch_ms, id")
     abstract suspend fun allExpenses(): List<Expense>
@@ -33,30 +45,33 @@ abstract class ExpenseDao {
     @Upsert
     abstract suspend fun saveTransaction(entry: TransactionEntity)
 
-    @Query(
-        """
-        UPDATE transactions SET amount_minor = :amountMinor, currency = :currency, category_id = :categoryId, note = :note,
-            occurred_at_ms = :occurredAtMs, epoch_day = :epochDay, year_month = :yearMonth, financial_year = :financialYear
-        WHERE id = :id AND tx_type = 'EXPENSE'
-        """,
-    )
-    abstract suspend fun updateExpense(
-        id: String,
-        amountMinor: Long,
-        currency: String,
-        categoryId: Long,
-        note: String,
-        occurredAtMs: Long,
-        epochDay: Long,
-        yearMonth: String,
-        financialYear: String,
-    )
+    /** A transaction and the rule that repeats it, both or none. A rule that is there already stays as it is: it may have moved on. */
+    @Transaction
+    open suspend fun saveTransaction(entry: TransactionEntity, rule: RecurringRule?) {
+        saveTransaction(entry)
+        if (rule != null && rule(rule.id) == null) insertRule(rule)
+    }
 
     @Query("DELETE FROM transactions WHERE id = :id")
-    abstract suspend fun deleteTransaction(id: String)
+    protected abstract suspend fun deleteTransaction(id: String)
+
+    /**
+     * Deletes a transaction; an EMI's payment also goes back in its plan. False, and nothing changed:
+     * payments that were recorded after it have to go first.
+     */
+    @Transaction
+    open suspend fun deleteEntry(id: String): Boolean {
+        val plan = transaction(id)?.emiPlanId?.let { emiPlan(it) }
+        if (plan != null) saveEmiPlan(plan.without(id) ?: return false)
+        deleteTransaction(id)
+        return true
+    }
 
     @Query("SELECT * FROM accounts ORDER BY created_at_epoch_ms, id")
     abstract suspend fun allAccounts(): List<AccountEntity>
+
+    @Query("SELECT * FROM accounts ORDER BY created_at_epoch_ms, id")
+    abstract fun accounts(): Flow<List<AccountEntity>>
 
     @Query("SELECT * FROM accounts WHERE id = :id")
     abstract suspend fun account(id: String): AccountEntity?
@@ -67,21 +82,91 @@ abstract class ExpenseDao {
     @Query("SELECT * FROM credit_card_meta ORDER BY account_id")
     abstract suspend fun allCards(): List<CreditCardMetaEntity>
 
+    @Query("SELECT * FROM credit_card_meta")
+    abstract fun cards(): Flow<List<CreditCardMetaEntity>>
+
+    @Upsert
+    protected abstract suspend fun saveCard(card: CreditCardMetaEntity)
+
+    /** An account, and for a card its days and limit. */
+    @Transaction
+    open suspend fun saveAccount(account: AccountEntity, card: CreditCardMetaEntity?) {
+        saveAccount(account)
+        if (card != null) saveCard(card)
+    }
+
+    @Query(
+        "SELECT (SELECT COUNT(*) FROM transactions WHERE account_id = :id OR target_account_id = :id) + " +
+            "(SELECT COUNT(*) FROM emi_plans WHERE source_account_id = :id)",
+    )
+    abstract suspend fun usesOfAccount(id: String): Int
+
+    @Query("DELETE FROM accounts WHERE id = :id")
+    protected abstract suspend fun deleteAccountRow(id: String)
+
+    /** Deletes an account that nothing refers to; false, and nothing changed, when something does. */
+    @Transaction
+    open suspend fun deleteAccount(id: String): Boolean {
+        if (usesOfAccount(id) > 0) return false
+        deleteAccountRow(id)
+        return true
+    }
+
     @Query("SELECT * FROM emi_plans ORDER BY id")
     abstract suspend fun allEmiPlans(): List<EmiPlanEntity>
 
+    @Query("SELECT * FROM emi_plans ORDER BY status, next_due_epoch_day, id")
+    abstract fun emiPlans(): Flow<List<EmiPlanEntity>>
+
+    @Query("SELECT * FROM emi_plans WHERE id = :id")
+    abstract suspend fun emiPlan(id: String): EmiPlanEntity?
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE emi_plan_id = :id")
+    abstract suspend fun emiPayments(id: String): Int
+
+    @Upsert
+    abstract suspend fun saveEmiPlan(plan: EmiPlanEntity)
+
+    /**
+     * A payment of an EMI and the plan after it, together; [pay] makes both from the plan as it is now. A plan
+     * that stays the same has this payment already, which then only takes the new values.
+     */
+    @Transaction
+    open suspend fun recordEmiPayment(planId: String, pay: (EmiPlanEntity) -> Pair<EmiPlanEntity, TransactionEntity>) {
+        val before = checkNotNull(emiPlan(planId)) { "no such EMI" }
+        val (plan, payment) = pay(before)
+        if (plan == before) saveTransaction(payment) else insertTransaction(payment)
+        saveEmiPlan(plan)
+    }
+
+    @Query("UPDATE transactions SET emi_plan_id = NULL WHERE emi_plan_id = :id")
+    protected abstract suspend fun unlinkEmiPayments(id: String)
+
+    @Query("DELETE FROM emi_plans WHERE id = :id")
+    protected abstract suspend fun deleteEmiPlanRow(id: String)
+
+    /** Deletes a plan; what was paid stays paid. */
+    @Transaction
+    open suspend fun deleteEmiPlan(id: String) {
+        unlinkEmiPayments(id)
+        deleteEmiPlanRow(id)
+    }
+
     /** What each account's transactions add up to, per currency, without its opening balance. */
+    @Query(SUMS)
+    abstract suspend fun accountSums(): List<AccountSum>
+
+    @Query(SUMS)
+    abstract fun accountSumsFlow(): Flow<List<AccountSum>>
+
+    /** Every transaction from or to a card, for its bills. */
     @Query(
         """
-        SELECT account_id, currency, SUM(amount) AS amount_minor FROM (
-            SELECT account_id, currency, CASE WHEN tx_type IN ('INCOME', 'CARD_REFUND') THEN amount_minor ELSE -amount_minor END AS amount
-            FROM transactions
-            UNION ALL
-            SELECT target_account_id, currency, amount_minor FROM transactions WHERE target_account_id IS NOT NULL
-        ) GROUP BY account_id, currency
+        SELECT tx_type, amount_minor, currency, account_id, target_account_id, epoch_day FROM transactions
+        WHERE account_id IN (SELECT account_id FROM credit_card_meta) OR target_account_id IN (SELECT account_id FROM credit_card_meta)
         """,
     )
-    abstract suspend fun accountSums(): List<AccountSum>
+    abstract fun cardEntries(): Flow<List<LedgerRow>>
 
     @Query("SELECT * FROM category ORDER BY sort, id")
     abstract fun categories(): Flow<List<Category>>
@@ -95,6 +180,17 @@ abstract class ExpenseDao {
     @Update
     abstract suspend fun updateCategory(category: Category)
 
+    @Query("SELECT * FROM category WHERE id = :id")
+    protected abstract suspend fun category(id: Long): Category?
+
+    /** Adds the person's own category [id] at the end; saved again, it only takes the new name and icon. */
+    @Transaction
+    open suspend fun saveOwnCategory(id: Long, name: String, icon: String) {
+        val there = category(id)
+        if (there != null) updateCategory(there.copy(name = name, icon = icon))
+        else insertCategory(Category(id = id, builtinKey = null, name = name, icon = icon, sort = maxSort() + 1))
+    }
+
     @Query("SELECT COALESCE(MAX(sort), -1) FROM category")
     abstract suspend fun maxSort(): Int
 
@@ -105,7 +201,7 @@ abstract class ExpenseDao {
      */
     @Query(
         """
-        $EXPENSES AND (:pattern IS NULL OR note LIKE :pattern ESCAPE '\'
+        SELECT * FROM transactions WHERE (:pattern IS NULL OR note LIKE :pattern ESCAPE '\'
                OR amount_minor = :amountMinor OR category_id IN (:nameCategories))
           AND (:anyCategory OR category_id IN (:categories))
           AND (:from IS NULL OR occurred_at_ms >= :from)
@@ -123,7 +219,7 @@ abstract class ExpenseDao {
         from: Long?,
         to: Long?,
         limit: Int,
-    ): Flow<List<Expense>>
+    ): Flow<List<TransactionEntity>>
 
     @Query("SELECT * FROM budget")
     abstract fun budgets(): Flow<List<Budget>>
@@ -161,6 +257,15 @@ abstract class ExpenseDao {
 
     @Update
     abstract suspend fun updateRule(rule: RecurringRule)
+
+    @Query("SELECT * FROM recurring_rule WHERE id = :id")
+    protected abstract suspend fun rule(id: Long): RecurringRule?
+
+    /** Changes a rule as it is now, not as it was when its form was opened. */
+    @Transaction
+    open suspend fun editRule(id: Long, edit: RuleEdit, today: LocalDate) {
+        rule(id)?.let { updateRule(edit.applyTo(it, today)) }
+    }
 
     @Delete
     abstract suspend fun deleteRule(rule: RecurringRule)
@@ -267,6 +372,14 @@ abstract class ExpenseDao {
     private companion object {
         const val EXPENSES = "SELECT id, amount_minor, currency, COALESCE(category_id, 0) AS category_id, COALESCE(note, '') AS note, " +
             "occurred_at_ms, created_at_epoch_ms FROM transactions WHERE tx_type = 'EXPENSE'"
+        const val SUMS = """
+            SELECT account_id, currency, SUM(amount) AS amount_minor FROM (
+                SELECT account_id, currency, CASE WHEN tx_type IN ('INCOME', 'CARD_REFUND') THEN amount_minor ELSE -amount_minor END AS amount
+                FROM transactions
+                UNION ALL
+                SELECT target_account_id, currency, amount_minor FROM transactions WHERE target_account_id IS NOT NULL
+            ) GROUP BY account_id, currency
+            """
         const val NEWEST_FIRST = "occurred_at_ms DESC, created_at_epoch_ms DESC, id DESC"
     }
 }

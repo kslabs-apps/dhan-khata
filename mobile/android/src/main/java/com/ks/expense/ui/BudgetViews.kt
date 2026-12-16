@@ -33,7 +33,9 @@ import androidx.compose.ui.unit.dp
 import com.ks.expense.R
 import com.ks.expense.budgets.BudgetLevel
 import com.ks.expense.budgets.BudgetStatus
+import com.ks.expense.transactions.AMOUNT_LENGTH
 import com.ks.expense.transactions.Money
+import com.ks.expense.transactions.limited
 
 /** The colour for a budget's bar and "over" text. */
 @Composable
@@ -72,9 +74,10 @@ fun BudgetDialog(
     title: String,
     currency: String,
     currentMinor: Long?,
-    onSave: (Long?) -> Unit,
+    onSave: suspend (Long?) -> Boolean,
     onDismiss: () -> Unit,
 ) {
+    val saving = rememberSaving()
     var text by rememberSaveable { mutableStateOf(currentMinor?.let { Money.toInput(it, currency) } ?: "") }
     val amount = Money.parse(text, currency)
     val focus = remember { FocusRequester() }
@@ -83,9 +86,10 @@ fun BudgetDialog(
         title = { Text(title) },
         text = {
             Column {
+                SaveFailed(saving)
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it.take(20) },
+                    onValueChange = { text = it.limited(AMOUNT_LENGTH) },
                     label = { Text(stringResource(R.string.budget_limit)) },
                     prefix = { Text(Money.symbol(currency, appLocale()) + " ") },
                     singleLine = true,
@@ -97,12 +101,12 @@ fun BudgetDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = amount != null, onClick = { onSave(amount) }) { Text(stringResource(R.string.common_save)) }
+            TextButton(enabled = amount != null, onClick = { saving.start { onSave(amount) } }) { Text(stringResource(R.string.common_save)) }
         },
         dismissButton = {
             Row {
                 if (currentMinor != null) {
-                    TextButton(onClick = { onSave(null) }) { Text(stringResource(R.string.common_remove)) }
+                    TextButton(onClick = { saving.start { onSave(null) } }) { Text(stringResource(R.string.common_remove)) }
                 }
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
             }

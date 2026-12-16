@@ -3,7 +3,6 @@ package com.ks.expense
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -17,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,13 +28,12 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.ks.expense.data.ExpenseStore
 import com.ks.expense.lock.LockScreen
-import com.ks.expense.recurring.ImportDialog
+import com.ks.expense.recurring.SharedSubscriptions
 import com.ks.expense.recurring.SubscriptionCsv
-import com.ks.expense.settings.SettingsScreen
+import com.ks.expense.reminders.Reminders
 import com.ks.expense.ui.KsTheme
-import com.ks.expense.ui.MonthScreen
+import com.ks.expense.ui.MainScreen
 import com.ks.expense.ui.OpeningScreen
-import com.ks.expense.ui.SearchScreen
 import com.ks.utility.applock.SecureWindow
 
 /** AppCompat activity: it applies the per-app language on Android 8 to 12. */
@@ -57,6 +54,10 @@ class MainActivity : AppCompatActivity() {
      * version; only FLAG_SECURE would hide that, and it would also block the user's screenshots.
      */
     private var covered by mutableStateOf(false)
+
+    /** Both can change while the app is in the background. */
+    private var today by mutableStateOf(LocalDate.now())
+    private var notificationsAllowed by mutableStateOf(true)
 
     private val app get() = application as ExpenseApp
 
@@ -102,46 +103,31 @@ class MainActivity : AppCompatActivity() {
             OpeningScreen(failed = openFailed, onRetry = ::openStore)
             return
         }
-        var screen by rememberSaveable { mutableStateOf(Screen.MONTH) }
-        if (pendingAdd) screen = Screen.MONTH
-        when (screen) {
-            Screen.SETTINGS -> {
-                BackHandler { screen = Screen.MONTH }
-                SettingsScreen(store, app.lock, onBack = { screen = Screen.MONTH })
-            }
-            Screen.SEARCH -> {
-                BackHandler { screen = Screen.MONTH }
-                SearchScreen(store, onBack = { screen = Screen.MONTH })
-            }
-            Screen.MONTH -> MonthScreen(
-                store,
-                openAdd = pendingAdd,
-                onAddOpened = { pendingAdd = false },
-                onSearch = { screen = Screen.SEARCH },
-                recurringAdded = recurringAdded,
-                onRecurringShown = { recurringAdded = 0 },
-                onSettings = { screen = Screen.SETTINGS },
-            )
-        }
+        MainScreen(
+            store,
+            app.lock,
+            today = today,
+            notificationsAllowed = notificationsAllowed,
+            openAdd = pendingAdd,
+            onAddOpened = { pendingAdd = false },
+            recurringAdded = recurringAdded,
+            onRecurringShown = { recurringAdded = 0 },
+        )
         pendingImport?.let { result ->
-            val categories by remember { store.dao.categories() }.collectAsState(initial = emptyList())
-            val rules by remember { store.dao.recurringRules() }.collectAsState(initial = emptyList())
-            if (categories.isNotEmpty()) {
-                ImportDialog(
-                    result = result,
-                    existing = rules,
-                    categories = categories,
-                    onImport = { rows, categoryId ->
+            SharedSubscriptions(
+                result = result,
+                rules = store.dao.recurringRules(),
+                categories = store.dao.categories(),
+                onImport = { rows, categoryId ->
+                    store.write {
+                        store.importSubscriptions(rows, categoryId, LocalDate.now())
+                        // Part of the write: when the app locks meanwhile, the list must not come back.
                         pendingImport = null
-                        lifecycleScope.launch {
-                            val zone = ZoneId.systemDefault()
-                            store.importSubscriptions(rows, categoryId, LocalDate.now(zone))
-                            applyDue()
-                        }
-                    },
-                    onDismiss = { pendingImport = null },
-                )
-            }
+                        lifecycleScope.launch { applyDue() }
+                    }
+                },
+                onDismiss = { pendingImport = null },
+            )
         }
     }
 
@@ -169,12 +155,17 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         covered = false
+        today = LocalDate.now()
+        notificationsAllowed = Reminders.allowed(this)
         lifecycleScope.launch { applyDue() }
     }
 
     /** Adds the recurring expenses that are due, when the app opens or comes back. No background work. */
     private suspend fun applyDue() {
-        val added = app.openStore()?.ledger?.applyDueRules() ?: 0
+        val store = app.openStore() ?: return
+        var added = 0
+        // When the phone's storage is full nothing is added, and the next time the app opens it tries again.
+        store.write { added = store.ledger.applyDueRules() }
         if (added > 0) recurringAdded += added
     }
 
@@ -203,8 +194,6 @@ class MainActivity : AppCompatActivity() {
             .build()
         runCatching { ShortcutManagerCompat.setDynamicShortcuts(this, listOf(shortcut)) }
     }
-
-    private enum class Screen { MONTH, SEARCH, SETTINGS }
 
     companion object {
         const val ACTION_ADD_EXPENSE = "com.ks.expense.action.ADD_EXPENSE"

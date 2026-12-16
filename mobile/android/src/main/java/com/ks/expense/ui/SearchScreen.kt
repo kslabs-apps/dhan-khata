@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -39,7 +38,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -55,11 +53,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.ks.expense.R
 import com.ks.expense.data.ExpenseStore
+import com.ks.expense.data.TransactionEntity
 import com.ks.expense.reports.Months
 import com.ks.expense.transactions.Search
 import com.ks.expense.transactions.SearchFilter
+import com.ks.expense.transactions.limited
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -70,7 +69,7 @@ import java.time.format.FormatStyle
 /** Search across all months: note text, an amount or a category name, plus category and date filters. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(store: ExpenseStore, onBack: () -> Unit) {
+fun SearchScreen(store: ExpenseStore, names: Names, onOpen: (TransactionEntity) -> Unit, onBack: () -> Unit) {
     val zone = ZoneId.systemDefault()
     val resources = LocalResources.current
     var text by rememberSaveable { mutableStateOf("") }
@@ -78,8 +77,6 @@ fun SearchScreen(store: ExpenseStore, onBack: () -> Unit) {
     var fromDay by rememberSaveable { mutableStateOf<String?>(null) }
     var toDay by rememberSaveable { mutableStateOf<String?>(null) }
     var pickingDates by rememberSaveable { mutableStateOf(false) }
-    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
 
     // The query follows the typed text after a short pause, so typing never waits on the database.
@@ -91,7 +88,6 @@ fun SearchScreen(store: ExpenseStore, onBack: () -> Unit) {
 
     val defaultCurrency by store.settings.defaultCurrency.collectAsState()
     val categories by remember { store.dao.categories() }.collectAsState(initial = emptyList())
-    val byId = categories.associateBy { it.id }
     val filter = SearchFilter(
         text = query,
         categoryIds = categoryIds.toSet(),
@@ -123,7 +119,7 @@ fun SearchScreen(store: ExpenseStore, onBack: () -> Unit) {
                 title = {
                     TextField(
                         value = text,
-                        onValueChange = { text = it.take(100) },
+                        onValueChange = { text = it.limited(100) },
                         placeholder = { Text(stringResource(R.string.search_hint)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -222,12 +218,7 @@ fun SearchScreen(store: ExpenseStore, onBack: () -> Unit) {
                             }
                         }
                     }
-                    Months.days(list, zone, defaultCurrency).forEach { day ->
-                        item(key = "d${day.date}") { DayHeader(day, withYear = true) }
-                        items(day.expenses, key = { "e${it.id}" }) { expense ->
-                            ExpenseRow(expense, byId[expense.categoryId], onClick = { editingId = expense.id })
-                        }
-                    }
+                    entryDays(Months.days(list, zone, defaultCurrency), names, withYear = true, onOpen = onOpen)
                 }
             }
         }
@@ -258,23 +249,6 @@ fun SearchScreen(store: ExpenseStore, onBack: () -> Unit) {
                 TextButton(onClick = { pickingDates = false }) { Text(stringResource(R.string.common_cancel)) }
             },
         ) { DateRangePicker(state = state, modifier = Modifier.weight(1f)) }
-    }
-
-    val editing = editingId?.let { id -> results?.firstOrNull { it.id == id } }
-    if (editing != null) {
-        ExpenseSheet(
-            existing = editing,
-            categories = categories,
-            onSave = { expense, _ ->
-                scope.launch { store.ledger.updateExpense(expense) }
-                editingId = null
-            },
-            onDelete = { expense ->
-                scope.launch { store.ledger.delete(expense.id) }
-                editingId = null
-            },
-            onDismiss = { editingId = null },
-        )
     }
 }
 

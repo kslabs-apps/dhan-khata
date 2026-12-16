@@ -2,6 +2,7 @@ package com.ks.expense.recurring
 
 import com.ks.expense.transactions.Currencies
 import com.ks.expense.transactions.Money
+import com.ks.expense.transactions.limited
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
@@ -34,7 +35,7 @@ object SubscriptionCsv {
 
     private fun row(fields: List<String>): Row? {
         if (fields.size != 5) return null
-        val name = fields[0].trim().take(200)
+        val name = fields[0].trim().limited(200)
         val amount = fields[1].trim().toLongOrNull()?.takeIf { it in 1..Money.MAX_MINOR } ?: return null
         val currency = fields[2].trim().uppercase().takeIf { Currencies.isValid(it) } ?: return null
         val cycle = Cycle.parse(fields[3]) ?: return null

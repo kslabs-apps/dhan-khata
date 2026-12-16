@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.ks.expense.data.Expense
 import com.ks.expense.data.ExpenseDatabase
 import com.ks.expense.data.RecurringRule
+import com.ks.expense.data.TransactionRepository
 import com.ks.expense.recurring.Cycle
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -51,7 +52,7 @@ class RecurringTest {
         dao.replaceAll(dao.allCategories(), emptyList())
         val food = dao.allCategories().first().id
         val at = LocalDate.of(2026, 1, 31).atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
-        app.store.addExpense(Expense(amountMinor = 500, currency = "INR", categoryId = food, note = "Gym", occurredAt = at, createdAt = at), Cycle.MONTHLY, zone)
+        app.store.save(TransactionRepository.expenseEntry(Expense("gym", 500, "INR", food, "Gym", at, at), zone), Cycle.MONTHLY, zone)
         val rule = dao.allRecurringRules().single()
         assertEquals(31, rule.anchorDay)
         assertEquals(LocalDate.of(2026, 2, 28).toEpochDay(), rule.nextDue)

@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.ks.expense.R
+import com.ks.expense.transactions.limited
 import com.ks.utility.applock.NoLearningKeyboard
 
 /** Asks for a new backup password, twice. [onDone] gets it and wipes it. Nothing typed is saved state. */
@@ -113,7 +114,7 @@ private fun PasswordField(label: String, value: String, problem: String?, tag: S
     NoLearningKeyboard {
         OutlinedTextField(
             value = value,
-            onValueChange = { onChange(it.take(256)) },
+            onValueChange = { onChange(it.limited(256)) },
             label = { Text(label) },
             isError = problem != null,
             supportingText = problem?.let { { Text(it) } },

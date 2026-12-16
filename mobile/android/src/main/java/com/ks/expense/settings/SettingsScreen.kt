@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -67,6 +68,7 @@ import com.ks.expense.backup.NewBackupPasswordDialog
 import com.ks.expense.data.Category
 import com.ks.expense.data.DefaultCategories
 import com.ks.expense.data.ExpenseStore
+import com.ks.expense.data.TransactionRepository
 import com.ks.expense.lock.AppLock
 import com.ks.expense.lock.LockPage
 import com.ks.expense.lock.LockSettings
@@ -76,8 +78,15 @@ import com.ks.expense.ui.CurrencyPicker
 import com.ks.expense.ui.appLocale
 import com.ks.expense.recurring.RecurringDialog
 import com.ks.expense.recurring.ruleSummary
+import com.ks.expense.ui.accountLabel
 import com.ks.expense.ui.categoryLabel
+import com.ks.expense.ui.label
+import com.ks.expense.reminders.ReminderSettings
+import com.ks.expense.reminders.rememberReminderSwitch
+import com.ks.expense.transactions.limited
+import com.ks.expense.ui.SaveFailed
 import com.ks.expense.ui.money
+import com.ks.expense.ui.rememberSaving
 import com.ks.utility.applock.wipe
 import com.ks.utility.appupdate.AppUpdate
 import com.ks.utility.appupdate.GitHubRepo
@@ -97,10 +106,13 @@ private const val BACKUP_TYPE = "application/octet-stream"
  */
 private val RELEASES_PAGE = "https://github.com/${REPO.owner}/${REPO.name}/releases"
 
-/** Settings: language, categories, your data (export, back up, restore) and app updates. */
+/**
+ * Settings: language, appearance, reminders, currency, categories, your data (export, back up, restore) and
+ * app updates. [notificationsAllowed]: as the phone's settings were when the app came to the front.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
+fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -138,10 +150,21 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
         }
     }
 
+    /** A write outside a form; says so when it did not work. */
+    fun change(write: suspend () -> Unit) {
+        scope.launch { if (!store.write(write)) snackbar.showSnackbar(resources.getString(R.string.save_failed)) }
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         report {
-            val count = store.exportCsv(uri, ZoneId.systemDefault()) { resources.categoryLabel(it) }
+            val count = store.exportCsv(
+                uri,
+                ZoneId.systemDefault(),
+                category = resources::categoryLabel,
+                type = { resources.getString(it.label()) },
+                account = resources::accountLabel,
+            )
             resources.getQuantityString(R.plurals.data_exported, count, count)
         }
     }
@@ -215,6 +238,21 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
             item { Section(stringResource(R.string.common_language)) }
             item { LanguageChoice() }
 
+            item { Section(stringResource(R.string.settings_appearance)) }
+            item {
+                val theme by store.settings.themeMode.collectAsState()
+                ThemeChoice(theme) {
+                    store.settings.setThemeMode(it)
+                    it.apply()
+                }
+            }
+
+            item { Section(stringResource(R.string.reminders_title)) }
+            item {
+                val on by store.settings.reminders.collectAsState()
+                ReminderSettings(on, notificationsAllowed, rememberReminderSwitch())
+            }
+
             item { Section(stringResource(R.string.settings_currency)) }
             item {
                 ListItem(
@@ -234,7 +272,7 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
                     trailingContent = {
                         Switch(
                             checked = !category.hidden,
-                            onCheckedChange = { show -> scope.launch { store.dao.updateCategory(category.copy(hidden = !show)) } },
+                            onCheckedChange = { show -> change { store.dao.updateCategory(category.copy(hidden = !show)) } },
                             modifier = Modifier.padding(start = 8.dp).semantics {
                                 contentDescription = resources.getString(R.string.categories_show, label)
                             },
@@ -321,11 +359,10 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
             rule = rule,
             categories = categories,
             onSave = {
-                scope.launch { store.dao.updateRule(it) }
-                editingRule = null
+                store.write { store.dao.editRule(rule.id, it, LocalDate.now()) }.also { saved -> if (saved) editingRule = null }
             },
             onDelete = {
-                scope.launch { store.dao.deleteRule(it) }
+                change { store.dao.deleteRule(it) }
                 editingRule = null
             },
             onDismiss = { editingRule = null },
@@ -352,21 +389,19 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
             onSave = { name, icon ->
                 val builtinName = resources.categoryLabel(category.copy(name = null))
                 val newName = name.takeIf { category.builtinKey == null || it != builtinName }
-                scope.launch { store.dao.updateCategory(category.copy(name = newName, icon = icon)) }
-                editing = null
+                store.write { store.dao.updateCategory(category.copy(name = newName, icon = icon)) }.also { if (it) editing = null }
             },
         )
     }
     if (addingCategory) {
+        // One id for the whole form, so that saving again never adds it twice.
+        val newId = rememberSaveable { TransactionRepository.newId() }
         CategoryDialog(
             initialName = "",
             initialIcon = DefaultCategories.icons.first(),
             onDismiss = { addingCategory = false },
             onSave = { name, icon ->
-                scope.launch {
-                    store.dao.insertCategory(Category(builtinKey = null, name = name, icon = icon, sort = store.dao.maxSort() + 1))
-                }
-                addingCategory = false
+                store.write { store.dao.saveOwnCategory(TransactionRepository.numberOf(newId), name, icon) }.also { if (it) addingCategory = false }
             },
         )
     }
@@ -394,8 +429,8 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
                 TextButton(onClick = {
                     pendingRestore = null
                     report {
-                        store.restore(data)
-                        resources.getQuantityString(R.plurals.data_restored, data.transactions.size, data.transactions.size)
+                        if (store.write { store.restore(data) }) resources.getQuantityString(R.plurals.data_restored, data.transactions.size, data.transactions.size)
+                        else resources.getString(R.string.save_failed)
                     }
                 }) { Text(stringResource(R.string.data_restore)) }
             },
@@ -458,7 +493,8 @@ private fun LanguageChoice() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: () -> Unit, onSave: suspend (String, String) -> Boolean) {
+    val saving = rememberSaving()
     var name by rememberSaveable { mutableStateOf(initialName) }
     var icon by rememberSaveable { mutableStateOf(initialIcon) }
     AlertDialog(
@@ -466,12 +502,13 @@ private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: 
         title = { Text(stringResource(if (initialName.isEmpty()) R.string.categories_add else R.string.common_rename)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SaveFailed(saving)
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.take(40) },
+                    onValueChange = { name = it.limited(40) },
                     label = { Text(stringResource(R.string.categories_name)) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("category-name"),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     (listOf(initialIcon) + DefaultCategories.icons).distinct().forEach {
@@ -481,7 +518,7 @@ private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: 
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim(), icon) }) { Text(stringResource(R.string.common_save)) }
+            TextButton(enabled = name.isNotBlank(), onClick = { saving.start { onSave(name.trim(), icon) } }) { Text(stringResource(R.string.common_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )
