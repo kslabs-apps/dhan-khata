@@ -153,7 +153,7 @@ class FormsTest {
                     "opening", "limit" -> CardForm(open, CreditCardMetaEntity("open", 100, 1, 20), true, "INR", AccountActions()) { _, _ -> error(never) }
                     "person" -> PersonForm(AccountEntity("p", "Ravi", AccountType.PERSON_IOU, openingBalanceMinor = 100, createdAtEpochMs = 1), true, "INR", AccountActions()) { error(never) }
                     "emi", "loan" -> EmiForm(plan, false, listOf(bank), LocalDate.of(2026, 12, 17), { error(never) })
-                    "payment" -> EmiPaymentForm(plan, false, listOf(bank)) { _, _, _ -> error(never) }
+                    "payment" -> EmiPaymentForm(plan, false, listOf(bank)) { _, _, _, _ -> error(never) }
                     "budget" -> BudgetDialog("Budget", "INR", 100, { error(never) }, {})
                     "rule" -> RecurringDialog(rule, listOf(food), { error(never) }, {}, {})
                 }

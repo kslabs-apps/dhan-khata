@@ -101,6 +101,7 @@ fun RecurringDialog(
     var note by rememberSaveable { mutableStateOf(rule.note) }
     var cycle by rememberSaveable { mutableStateOf(Cycle.parse(rule.cycle) ?: Cycle.MONTHLY) }
     var pickedDue by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pickedFrom by rememberSaveable { mutableStateOf<Long?>(null) }
     val nextDue = pickedDue ?: rule.nextDue
     var active by rememberSaveable { mutableStateOf(rule.active) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
@@ -163,7 +164,7 @@ fun RecurringDialog(
         confirmButton = {
             TextButton(
                 enabled = amount != null,
-                onClick = { saving.start { onSave(RuleEdit(amount!!, categoryId, note.trim(), cycle, pickedDue, active)) } },
+                onClick = { saving.start { onSave(RuleEdit(amount!!, categoryId, note.trim(), cycle, pickedDue, active, pickedFrom)) } },
             ) { Text(stringResource(R.string.common_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
@@ -181,6 +182,7 @@ fun RecurringDialog(
                         val picked = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
                         // The next date is never in the past; today adds it the next time the app opens.
                         pickedDue = maxOf(picked, today).toEpochDay()
+                        pickedFrom = rule.nextDue
                     }
                     pickingDate = false
                 }) { Text(stringResource(R.string.common_ok)) }

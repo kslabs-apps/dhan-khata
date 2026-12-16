@@ -45,11 +45,11 @@ abstract class ExpenseDao {
     @Upsert
     abstract suspend fun saveTransaction(entry: TransactionEntity)
 
-    /** A transaction and the rule that repeats it, both or none. */
+    /** A transaction and the rule that repeats it, both or none. A rule that is there already stays as it is: it may have moved on. */
     @Transaction
     open suspend fun saveTransaction(entry: TransactionEntity, rule: RecurringRule?) {
         saveTransaction(entry)
-        if (rule != null) insertRule(rule)
+        if (rule != null && rule(rule.id) == null) insertRule(rule)
     }
 
     @Query("DELETE FROM transactions WHERE id = :id")
@@ -127,11 +127,15 @@ abstract class ExpenseDao {
     @Upsert
     abstract suspend fun saveEmiPlan(plan: EmiPlanEntity)
 
-    /** A payment of an EMI and the plan after it, together; [pay] makes both from the plan as it is now. */
+    /**
+     * A payment of an EMI and the plan after it, together; [pay] makes both from the plan as it is now. A plan
+     * that stays the same has this payment already, which then only takes the new values.
+     */
     @Transaction
     open suspend fun recordEmiPayment(planId: String, pay: (EmiPlanEntity) -> Pair<EmiPlanEntity, TransactionEntity>) {
-        val (plan, payment) = pay(checkNotNull(emiPlan(planId)) { "no such EMI" })
-        insertTransaction(payment)
+        val before = checkNotNull(emiPlan(planId)) { "no such EMI" }
+        val (plan, payment) = pay(before)
+        if (plan == before) saveTransaction(payment) else insertTransaction(payment)
         saveEmiPlan(plan)
     }
 
@@ -175,6 +179,17 @@ abstract class ExpenseDao {
 
     @Update
     abstract suspend fun updateCategory(category: Category)
+
+    @Query("SELECT * FROM category WHERE id = :id")
+    protected abstract suspend fun category(id: Long): Category?
+
+    /** Adds the person's own category [id] at the end; saved again, it only takes the new name and icon. */
+    @Transaction
+    open suspend fun saveOwnCategory(id: Long, name: String, icon: String) {
+        val there = category(id)
+        if (there != null) updateCategory(there.copy(name = name, icon = icon))
+        else insertCategory(Category(id = id, builtinKey = null, name = name, icon = icon, sort = maxSort() + 1))
+    }
 
     @Query("SELECT COALESCE(MAX(sort), -1) FROM category")
     abstract suspend fun maxSort(): Int

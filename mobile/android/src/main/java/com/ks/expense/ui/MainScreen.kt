@@ -301,8 +301,8 @@ fun MainScreen(
         is Sheet.PayEmi -> overview?.emis?.firstOrNull { it.plan.id == s.id }?.plan?.let { plan ->
             FormSheet(close) {
                 val sources = all.filter { it.type in TxType.EMI_PAYMENT.accounts && (!it.isArchived || it.id == plan.sourceAccountId) }
-                EmiPaymentForm(plan, s.closing, sources) { account, amount, at ->
-                    save { if (s.closing) store.ledger.closeEmi(plan.id, account, amount, at) else store.ledger.payInstalment(plan.id, account, amount, at) }
+                EmiPaymentForm(plan, s.closing, sources) { paidBefore, account, amount, at ->
+                    save { if (s.closing) store.ledger.closeEmi(plan.id, account, amount, at) else store.ledger.payInstalment(plan.id, paidBefore, account, amount, at) }
                 }
             }
         }
@@ -342,8 +342,12 @@ private fun AccountSheet(
     val view = sheet.id?.let { id -> overview?.let { o -> (o.accounts + o.people).firstOrNull { it.account.id == id } } }
     val card = sheet.id?.let { id -> overview?.cards?.firstOrNull { it.account.id == id } }
     val existing = view?.account ?: card?.account
-    val uses by produceState<Int?>(if (sheet.id == null) 0 else null, sheet.id) { if (sheet.id != null) value = store.dao.usesOfAccount(sheet.id) }
-    val used = (uses ?: return) > 0
+    // How often it is used, and its currency as it is stored.
+    val known by produceState<Pair<Int, String?>?>(if (sheet.id == null) 0 to null else null, sheet.id) {
+        if (sheet.id != null) value = store.dao.usesOfAccount(sheet.id) to store.dao.account(sheet.id)?.currency
+    }
+    val (uses, storedCurrency) = known ?: return
+    val used = uses > 0
     if (sheet.id != null && existing == null) return
     val actions = if (existing == null || existing.id == DefaultAccount.ID) {
         AccountActions()
@@ -365,7 +369,7 @@ private fun AccountSheet(
         when (sheet.type) {
             AccountType.CREDIT_CARD -> CardForm(existing, card?.meta, used, defaultCurrency, actions, saveAccount)
             AccountType.PERSON_IOU -> PersonForm(existing, used, defaultCurrency, actions) { saveAccount(it, null) }
-            else -> BankForm(existing, view?.balanceMinor ?: 0, used, defaultCurrency, actions) { saveAccount(it, null) }
+            else -> BankForm(existing, view?.balanceMinor ?: 0, used, defaultCurrency, actions, storedCurrency) { saveAccount(it, null) }
         }
     }
     if (askDelete && existing != null) {

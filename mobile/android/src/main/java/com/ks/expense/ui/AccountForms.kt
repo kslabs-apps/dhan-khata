@@ -23,13 +23,26 @@ import com.ks.expense.transactions.Money
 /** What the account forms do besides saving; null: not offered. */
 data class AccountActions(val onClose: (() -> Unit)? = null, val onDelete: (() -> Unit)? = null)
 
-/** A bank or cash account. [balanceMinor] is what it holds now; a changed one moves its opening balance by the same amount. */
+/**
+ * A bank or cash account. [balanceMinor] is what it holds now; a changed one moves its opening balance by the same
+ * amount. [storedCurrency] is the one in the database, which "Cash" may be shown without ([DefaultAccount.shown]).
+ */
 @Composable
-fun BankForm(existing: AccountEntity?, balanceMinor: Long, used: Boolean, defaultCurrency: String, actions: AccountActions, onSave: suspend (AccountEntity) -> Boolean) {
+fun BankForm(
+    existing: AccountEntity?,
+    balanceMinor: Long,
+    used: Boolean,
+    defaultCurrency: String,
+    actions: AccountActions,
+    storedCurrency: String? = existing?.currency,
+    onSave: suspend (AccountEntity) -> Boolean,
+) {
+    val newId = rememberNewId()
     val shownName = existing?.let { accountLabel(it) }.orEmpty()
     var name by rememberSaveable { mutableStateOf(shownName) }
     var cash by rememberSaveable { mutableStateOf(existing?.type == AccountType.CASH) }
-    var currency by rememberSaveable { mutableStateOf(existing?.currency ?: defaultCurrency) }
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    val currency = picked ?: existing?.currency ?: defaultCurrency
     // Null until it is changed: then it shows the balance as it is, also when an expense is added meanwhile.
     var typed by rememberSaveable { mutableStateOf<String?>(null) }
     val balance = typed ?: if (balanceMinor == 0L) "" else Money.toInput(balanceMinor, existing?.currency ?: currency)
@@ -43,11 +56,12 @@ fun BankForm(existing: AccountEntity?, balanceMinor: Long, used: Boolean, defaul
         canSave = name.isNotBlank() && opening != null,
         onSave = {
             onSave(
-                (existing ?: newAccount()).copy(
+                (existing ?: newAccount(newId)).copy(
                     // The first account keeps its stored name, shown in the app language, until it gets another.
                     name = if (existing != null && name.trim() == shownName) existing.name else name.trim(),
                     type = if (cash) AccountType.CASH else AccountType.BANK_UPI,
-                    currency = currency,
+                    // Without a picked one, and without a new balance typed in it, the shown currency is not the person's choice.
+                    currency = storedCurrency?.takeIf { picked == null && opening == existing?.openingBalanceMinor } ?: currency,
                     openingBalanceMinor = opening!!,
                 ),
             )
@@ -59,7 +73,7 @@ fun BankForm(existing: AccountEntity?, balanceMinor: Long, used: Boolean, defaul
             Chips {
                 FilterChip(selected = !cash, onClick = { cash = false }, label = { Text(stringResource(R.string.account_kind_bank)) })
                 FilterChip(selected = cash, onClick = { cash = true }, label = { Text(stringResource(R.string.account_kind_cash)) })
-                CurrencyChip(currency) { currency = it }
+                CurrencyChip(currency) { picked = it }
             }
         }
         AmountField(
@@ -80,6 +94,7 @@ fun CardForm(
     actions: AccountActions,
     onSave: suspend (AccountEntity, CreditCardMetaEntity) -> Boolean,
 ) {
+    val newId = rememberNewId()
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var currency by rememberSaveable { mutableStateOf(existing?.currency ?: defaultCurrency) }
     // Stored below zero while money is owed, typed as what is owed.
@@ -93,7 +108,7 @@ fun CardForm(
         title = existing?.name ?: stringResource(R.string.accounts_add_card),
         canSave = name.isNotBlank() && owedMinor != null && limitMinor != null,
         onSave = {
-            val account = (existing ?: newAccount())
+            val account = (existing ?: newAccount(newId))
                 .copy(name = name.trim(), type = AccountType.CREDIT_CARD, currency = currency, openingBalanceMinor = -owedMinor!!)
             onSave(account, CreditCardMetaEntity(account.id, limitMinor!!, billDay, dueDay))
         },
@@ -117,6 +132,7 @@ fun CardForm(
 /** Someone who borrows or lends, with what was open before. */
 @Composable
 fun PersonForm(existing: AccountEntity?, used: Boolean, defaultCurrency: String, actions: AccountActions, onSave: suspend (AccountEntity) -> Boolean) {
+    val newId = rememberNewId()
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var note by rememberSaveable { mutableStateOf(existing?.contactNote.orEmpty()) }
     var currency by rememberSaveable { mutableStateOf(existing?.currency ?: defaultCurrency) }
@@ -130,7 +146,7 @@ fun PersonForm(existing: AccountEntity?, used: Boolean, defaultCurrency: String,
         canSave = name.isNotBlank() && beforeMinor != null,
         onSave = {
             onSave(
-                (existing ?: newAccount()).copy(
+                (existing ?: newAccount(newId)).copy(
                     name = name.trim(),
                     type = AccountType.PERSON_IOU,
                     currency = currency,
@@ -154,7 +170,11 @@ fun PersonForm(existing: AccountEntity?, used: Boolean, defaultCurrency: String,
     }
 }
 
-private fun newAccount() = AccountEntity(id = TransactionRepository.newId(), name = "", type = AccountType.BANK_UPI, createdAtEpochMs = System.currentTimeMillis())
+/** One id for the whole form, also after the phone was turned, so that saving again never adds it twice. */
+@Composable
+internal fun rememberNewId(): String = rememberSaveable { TransactionRepository.newId() }
+
+private fun newAccount(id: String) = AccountEntity(id = id, name = "", type = AccountType.BANK_UPI, createdAtEpochMs = System.currentTimeMillis())
 
 @Composable
 private fun ActionButtons(existing: AccountEntity?, actions: AccountActions) {

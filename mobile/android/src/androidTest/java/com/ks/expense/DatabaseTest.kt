@@ -151,8 +151,8 @@ class DatabaseTest {
     @Test fun emiPaymentsAsTypedAndTakenBack() = runBlocking {
         val dao = db.dao()
         val plan = addPlan()
-        ledger.payInstalment("p", "bank", 4_001, 10)
-        ledger.payInstalment("p", "bank", 3_999, 20)
+        ledger.payInstalment("p", 0, "bank", 4_001, 10)
+        ledger.payInstalment("p", 1, "bank", 3_999, 20)
         assertEquals(Triple(2, "2027-03-31", EmiStatus.ACTIVE), where())
         assertEquals(listOf(3_999L, 4_001L), dao.ofEmiPlan("p").first().map { it.amountMinor })
         assertEquals(92_000L, ledger.balances().getValue(BalanceKey("bank", "INR")))
@@ -163,15 +163,22 @@ class DatabaseTest {
 
         ledger.closeEmi("p", "bank", 7_654, 30)
         assertEquals(Triple(1, "2027-02-28", EmiStatus.FORECLOSED), where())
-        assertTrue("closed", runCatching { ledger.payInstalment("p", "bank", 1, 40) }.isFailure)
-        assertTrue("closed", runCatching { ledger.closeEmi("p", "bank", 1, 40) }.isFailure)
+        assertTrue("closed", runCatching { ledger.payInstalment("p", 1, "bank", 1, 40) }.isFailure)
+        // issue: EM-012
+        ledger.closeEmi("p", "bank", 7_655, 30)
+        assertEquals("closed once, with what was typed last", listOf(7_655L, 4_001L), dao.ofEmiPlan("p").first().map { it.amountMinor })
+        assertEquals(Triple(1, "2027-02-28", EmiStatus.FORECLOSED), where())
         assertFalse(ledger.delete(EmiSchedule.transactionId("p", 1)))
         assertTrue(ledger.delete(EmiSchedule.closingId("p")))
-        ledger.payInstalment("p", "bank", 4_000, 50)
-        ledger.payInstalment("p", "bank", 4_000, 60)
+        ledger.payInstalment("p", 1, "bank", 4_000, 50)
+        ledger.payInstalment("p", 2, "bank", 4_000, 60)
         assertEquals(Triple(3, "2027-04-30", EmiStatus.COMPLETED), where())
-        assertTrue("all paid", runCatching { ledger.payInstalment("p", "bank", 4_000, 70) }.isFailure)
-        assertTrue("not from cash", runCatching { ledger.payInstalment("p", DefaultAccount.ID, 4_000, 70) }.isFailure)
+        // issue: EM-012
+        ledger.payInstalment("p", 2, "bank", 4_005, 60)
+        assertEquals(Triple(3, "2027-04-30", EmiStatus.COMPLETED), where())
+        assertEquals("paid once, with what was typed last", 4_005L, dao.transaction(EmiSchedule.transactionId("p", 3))!!.amountMinor)
+        assertTrue("all paid", runCatching { ledger.payInstalment("p", 3, "bank", 4_000, 70) }.isFailure)
+        assertTrue("not from cash", runCatching { ledger.payInstalment("p", 3, DefaultAccount.ID, 4_000, 70) }.isFailure)
         assertEquals(3, dao.emiPayments("p"))
 
         // Deleting the plan keeps what was paid.

@@ -77,6 +77,20 @@ class MoneyTest {
         assertEquals(-10_000_000L, Money.parseSigned("-1,00,000", "INR"))
     }
 
+    // issue: EM-014
+    @Test fun aCommaThatMayBeTheDecimalPointIsRefused() {
+        listOf("KWD", "TND").forEach { currency ->
+            listOf("12,500", "1,000", "123,456", " 12,500 ").forEach {
+                assertNull("$currency $it", Money.parse(it, currency))
+                assertNull("$currency $it", Money.parseSigned(it, currency))
+                assertNull("$currency -$it", Money.parseSigned("-${it.trim()}", currency))
+            }
+            mapOf("12.500" to 12_500L, "12500" to 12_500_000L, "12,500.000" to 12_500_000L, "1,234,567" to 1_234_567_000L, "1,00,000" to 100_000_000L)
+                .forEach { (text, minor) -> assertEquals("$currency $text", minor, Money.parse(text, currency)) }
+        }
+        listOf("INR" to 1_250_000L, "USD" to 1_250_000L, "JPY" to 12_500L).forEach { (currency, minor) -> assertEquals(currency, minor, Money.parse("12,500", currency)) }
+    }
+
     // issue: EM-011
     @Test fun aTextIsNeverCutInsideAnEmoji() {
         assertEquals("ab", "ab🍛".limited(3))

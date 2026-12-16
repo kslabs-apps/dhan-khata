@@ -17,12 +17,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.ks.expense.R
 import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.EmiPlanEntity
-import com.ks.expense.data.TransactionRepository
 import com.ks.expense.ledger.EmiSchedule
 import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.transactions.Money
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** An EMI as the bank's papers say it. Nothing is calculated. [paidHere]: payments were recorded in the app. */
 @Composable
@@ -34,6 +34,7 @@ fun EmiForm(
     onSave: suspend (EmiPlanEntity) -> Boolean,
     onDelete: (() -> Unit)? = null,
 ) {
+    val newId = rememberNewId()
     var title by rememberSaveable { mutableStateOf(existing?.title.orEmpty()) }
     var sourceId by rememberSaveable { mutableStateOf(existing?.sourceAccountId ?: sources.first().id) }
     val source = sources.firstOrNull { it.id == sourceId } ?: sources.first()
@@ -58,7 +59,7 @@ fun EmiForm(
         canSave = title.isNotBlank() && amountMinor != null && loanMinor != null && monthsFit,
         onSave = {
             val plan = existing ?: EmiPlanEntity(
-                id = TransactionRepository.newId(), title = "", sourceAccountId = source.id, currency = currency,
+                id = newId, title = "", sourceAccountId = source.id, currency = currency,
                 emiAmountMinor = 0, totalMonths = 1, paidMonths = 0, debitDay = day, nextDueEpochDay = next,
             )
             val changed = plan.copy(title = title.trim(), sourceAccountId = source.id, emiAmountMinor = amountMinor!!, principalMinor = loanMinor!!)
@@ -113,9 +114,19 @@ private fun CountField(text: String, onChange: (String) -> Unit, label: String, 
     )
 }
 
-/** Records what was paid: the next instalment, or the amount that closes the EMI early. Both exactly as typed. */
+/**
+ * Records what was paid: the next instalment, or the amount that closes the EMI early. Both exactly as typed.
+ * [onSave] gets how many instalments were paid when the form opened: that says which one this is, also when it is saved again.
+ */
 @Composable
-fun EmiPaymentForm(plan: EmiPlanEntity, closing: Boolean, sources: List<AccountEntity>, onSave: suspend (accountId: String, amountMinor: Long, occurredAtMs: Long) -> Boolean) {
+fun EmiPaymentForm(
+    plan: EmiPlanEntity,
+    closing: Boolean,
+    sources: List<AccountEntity>,
+    onSave: suspend (paidBefore: Int, accountId: String, amountMinor: Long, occurredAtMs: Long) -> Boolean,
+) {
+    val paidBefore = rememberSaveable { plan.paidMonths }
+    val due = rememberSaveable { plan.nextDueEpochDay }
     val zone = ZoneId.systemDefault()
     var amount by rememberSaveable { mutableStateOf(if (closing) "" else Money.toInput(plan.emiAmountMinor, plan.currency)) }
     var sourceId by rememberSaveable { mutableStateOf(plan.sourceAccountId) }
@@ -126,8 +137,12 @@ fun EmiPaymentForm(plan: EmiPlanEntity, closing: Boolean, sources: List<AccountE
         title = stringResource(if (closing) R.string.emi_close_early else R.string.emi_pay),
         canSave = minor != null && source != null,
         saveLabel = stringResource(R.string.emi_pay_save),
-        onSave = { onSave(source!!.id, minor!!, occurredAt(LocalDate.parse(dateText), null, System.currentTimeMillis(), zone)) },
+        onSave = { onSave(paidBefore, source!!.id, minor!!, occurredAt(LocalDate.parse(dateText), null, System.currentTimeMillis(), zone)) },
     ) {
+        if (!closing) {
+            val month = LocalDate.ofEpochDay(due).format(DateTimeFormatter.ofPattern("LLLL yyyy", appLocale()))
+            Text(stringResource(R.string.emi_pay_which, (paidBefore + 1).toString(), plan.totalMonths.toString(), month), Modifier.testTag("which"))
+        }
         AmountField(
             amount, { amount = it }, plan.currency,
             stringResource(if (closing) R.string.emi_close_amount else R.string.expense_amount),

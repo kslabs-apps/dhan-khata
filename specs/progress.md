@@ -25,7 +25,7 @@ Updated 2026-12-17. Both halves of [Build plan v2](plan-v2.md) are built. Branch
 
 Safe-to-Spend is deferred by the owner.
 
-The faults of the review of 2026-12-17 are fixed, each with a test: [Issues](issues.md) `EM-001` to `EM-011`.
+The faults of the review of 2026-12-17 are fixed, each with a test: [Issues](issues.md) `EM-001` to `EM-014`.
 
 ## Next step
 

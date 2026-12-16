@@ -155,13 +155,14 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
     /**
      * Saves a new or changed transaction; a new expense with [repeat] also gets a recurring rule whose
      * next date is one cycle later. Recurring expenses are paid from the default account, so only an
-     * expense from that one can repeat.
+     * expense from that one can repeat. Saved again, the same entry never gets a second rule.
      */
     suspend fun save(entry: TransactionEntity, repeat: Cycle?, zone: ZoneId) {
         require(repeat == null || (entry.txType == TxType.EXPENSE && entry.accountId == DefaultAccount.ID)) { "this cannot repeat" }
         val rule = repeat?.let {
             val date = Months.localDate(entry.occurredAtMs, zone)
             RecurringRule(
+                id = TransactionRepository.numberOf(entry.id),
                 amountMinor = entry.amountMinor,
                 currency = entry.currency,
                 categoryId = entry.categoryId!!,

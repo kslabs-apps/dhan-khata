@@ -39,16 +39,21 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
         dao.saveTransaction(derived(entry, zone()), rule)
     }
 
-    /** Records the next instalment of [planId] as paid, with the amount the person typed. */
-    suspend fun payInstalment(planId: String, accountId: String, amountMinor: Long, occurredAtMs: Long, now: Long = System.currentTimeMillis()) =
+    /**
+     * Records the instalment after the first [paidBefore] of [planId] as paid, with the amount the person typed.
+     * When it is recorded already (a form that was saved twice), it only takes the new amount, account and date.
+     */
+    suspend fun payInstalment(planId: String, paidBefore: Int, accountId: String, amountMinor: Long, occurredAtMs: Long, now: Long = System.currentTimeMillis()) =
         payEmi(planId, accountId, amountMinor, occurredAtMs, now) { plan ->
-            plan.at(EmiSchedule.afterPaid(plan.progress)) to EmiSchedule.transactionId(plan.id, plan.paidMonths + 1)
+            check(plan.paidMonths >= paidBefore) { "an earlier instalment is not recorded" }
+            val after = if (plan.paidMonths > paidBefore) plan else plan.at(EmiSchedule.afterPaid(plan.progress))
+            after to EmiSchedule.transactionId(plan.id, paidBefore + 1)
         }
 
-    /** Closes the EMI early, with the closing amount the bank gave. */
+    /** Closes the EMI early, with the closing amount the bank gave. Closed already, its closing payment only takes the new values. */
     suspend fun closeEmi(planId: String, accountId: String, amountMinor: Long, occurredAtMs: Long, now: Long = System.currentTimeMillis()) =
         payEmi(planId, accountId, amountMinor, occurredAtMs, now) { plan ->
-            check(plan.status == EmiStatus.ACTIVE) { "not running" }
+            check(plan.status != EmiStatus.COMPLETED) { "not running" }
             plan.copy(status = EmiStatus.FORECLOSED) to EmiSchedule.closingId(plan.id)
         }
 
@@ -102,6 +107,12 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
 
     companion object {
         fun newId(): String = UUID.randomUUID().toString()
+
+        /**
+         * The number that goes with the id of a form, for a row whose key is a number: always the same for the
+         * same id, so that saving again never adds it twice. 47 bits, far above the numbers the database gives.
+         */
+        fun numberOf(id: String): Long = UUID.nameUUIDFromBytes(id.toByteArray()).mostSignificantBits ushr 17
 
         /** [expense] as a transaction from the default account. */
         fun expenseEntry(expense: Expense, zone: ZoneId): TransactionEntity = derived(

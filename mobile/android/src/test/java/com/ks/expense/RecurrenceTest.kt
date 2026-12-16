@@ -76,4 +76,19 @@ class RecurrenceTest {
         val picked = edit(active = true, picked = "2026-12-20").applyTo(rule("2027-01-31"), today)
         assertEquals("2026-12-20" to 20, picked.due() to picked.anchorDay)
     }
+
+    // issue: EM-012
+    @Test fun anEditSavedTwiceDoesNotBringAPickedDateBack() {
+        val today = LocalDate.parse("2026-12-17")
+        val from = LocalDate.parse("2026-12-31").toEpochDay()
+        val edit = edit(active = true, picked = "2026-12-17").copy(pickedFrom = from)
+        val first = edit.applyTo(rule("2026-12-31"), today)
+        assertEquals("2026-12-17" to 17, first.due() to first.anchorDay)
+        assertEquals(first, edit.applyTo(first, today))
+        // Today's expense was added in between, so the rule waits for January.
+        val added = first.copy(nextDue = LocalDate.parse("2027-01-17").toEpochDay())
+        assertEquals(added, edit.applyTo(added, today))
+        // A later date than the one the rule moved on to is still the person's choice.
+        assertEquals("2027-02-20", edit(active = true, picked = "2027-02-20").copy(pickedFrom = from).applyTo(added, today).due())
+    }
 }

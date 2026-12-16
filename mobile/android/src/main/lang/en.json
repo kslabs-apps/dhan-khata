@@ -268,6 +268,7 @@
   "emi.paidHere": "Paid in this app",
   "emi.pay": "Record a payment",
   "emi.paySave": "Paid",
+  "emi.payWhich": "Instalment {n} of {total}, for {month}",
   "emi.payHint": "Type the exact amount that was taken.",
   "emi.closeEarly": "Close early",
   "emi.closeHint": "Type the exact closing amount from your bank or its app. This app never works it out.",

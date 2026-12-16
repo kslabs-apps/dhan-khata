@@ -173,7 +173,10 @@ fun PersonFormPreview() = InSheet { PersonForm(accounts[4], true, "INR", Account
 fun EmiFormPreview() = InSheet { EmiForm(null, false, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }, today, { true }) }
 
 @ScreenPreviews @Composable
-fun EmiClosePreview() = InSheet { EmiPaymentForm(emis[0], true, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }) { _, _, _ -> true } }
+fun EmiPayPreview() = InSheet { EmiPaymentForm(emis[0], false, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }) { _, _, _, _ -> true } }
+
+@ScreenPreviews @Composable
+fun EmiClosePreview() = InSheet { EmiPaymentForm(emis[0], true, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }) { _, _, _, _ -> true } }
 
 @ScreenPreviews @Composable
 fun SettingsPartsPreview() = InSheet {

@@ -1,5 +1,6 @@
 # 2026-12-17
 
+* **Update**: Three more faults of the review fixed ([Issues](issues.md) `EM-012` to `EM-014`): a form that is saved twice leaves one record. The EMI payment form says which instalment it records. No schema change.
 * **Update**: Eleven faults found in a review fixed ([Issues](issues.md) `EM-001` to `EM-011`). [Build plan v2](plan-v2.md): an unpaid bill keeps its own due date next to the newer one. [Reminders](reminders.md): one for each unpaid instalment. No schema change.
 * **Creation**: [Self-test](self-test.md): `KsSelfTestSuite` uses the DEV build through its screens; `selftest-required.json` has its steps and `release.yml` runs it (`self-test: "android"`). Test-only dependency: ks-utility's `com.ks:utility-selftest`.
 * **Update**: Line heights of 1.5 in the theme, because Material's large styles are below the 1.3 that the suite's design asks for Hindi.

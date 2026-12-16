@@ -53,7 +53,7 @@ object Recurrence {
 
 /**
  * What a person changed in a recurring expense. [pickedDue] is null when they left the next date alone:
- * the rule may have moved on by itself while it was being edited.
+ * the rule may have moved on by itself while it was being edited. [pickedFrom] is the date it replaced.
  */
 data class RuleEdit(
     val amountMinor: Long,
@@ -62,10 +62,14 @@ data class RuleEdit(
     val cycle: Cycle,
     val pickedDue: Long?,
     val active: Boolean,
+    val pickedFrom: Long? = null,
 ) {
+    /** Saved twice, or late: the rule has already added the picked date, which must not bring it back. */
+    private fun isPast(rule: RecurringRule) = pickedDue != null && pickedFrom != null && pickedFrom != rule.nextDue && pickedDue < rule.nextDue
+
     /** [rule] as it is now, with these changes. Turned back on, it goes on from [today]: what it skipped stays skipped. */
     fun applyTo(rule: RecurringRule, today: LocalDate): RecurringRule {
-        val due = LocalDate.ofEpochDay(pickedDue ?: rule.nextDue)
+        val due = LocalDate.ofEpochDay(pickedDue?.takeIf { !isPast(rule) } ?: rule.nextDue)
         // A new date or rhythm sets the day of the month the rule keeps.
         val anchor = if (due.toEpochDay() != rule.nextDue || cycle.key != rule.cycle) due.dayOfMonth else rule.anchorDay
         val next = if (active && !rule.active) Recurrence.rollForward(due, cycle, anchor, today) else due

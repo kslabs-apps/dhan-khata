@@ -119,11 +119,11 @@ class MainActivity : AppCompatActivity() {
                 rules = store.dao.recurringRules(),
                 categories = store.dao.categories(),
                 onImport = { rows, categoryId ->
-                    store.write { store.importSubscriptions(rows, categoryId, LocalDate.now()) }.also {
-                        if (it) {
-                            pendingImport = null
-                            lifecycleScope.launch { applyDue() }
-                        }
+                    store.write {
+                        store.importSubscriptions(rows, categoryId, LocalDate.now())
+                        // Part of the write: when the app locks meanwhile, the list must not come back.
+                        pendingImport = null
+                        lifecycleScope.launch { applyDue() }
                     }
                 },
                 onDismiss = { pendingImport = null },

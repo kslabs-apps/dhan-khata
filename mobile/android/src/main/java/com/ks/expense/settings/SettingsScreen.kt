@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -67,6 +68,7 @@ import com.ks.expense.backup.NewBackupPasswordDialog
 import com.ks.expense.data.Category
 import com.ks.expense.data.DefaultCategories
 import com.ks.expense.data.ExpenseStore
+import com.ks.expense.data.TransactionRepository
 import com.ks.expense.lock.AppLock
 import com.ks.expense.lock.LockPage
 import com.ks.expense.lock.LockSettings
@@ -392,14 +394,14 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
         )
     }
     if (addingCategory) {
+        // One id for the whole form, so that saving again never adds it twice.
+        val newId = rememberSaveable { TransactionRepository.newId() }
         CategoryDialog(
             initialName = "",
             initialIcon = DefaultCategories.icons.first(),
             onDismiss = { addingCategory = false },
             onSave = { name, icon ->
-                store.write {
-                    store.dao.insertCategory(Category(builtinKey = null, name = name, icon = icon, sort = store.dao.maxSort() + 1))
-                }.also { if (it) addingCategory = false }
+                store.write { store.dao.saveOwnCategory(TransactionRepository.numberOf(newId), name, icon) }.also { if (it) addingCategory = false }
             },
         )
     }
@@ -506,7 +508,7 @@ private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: 
                     onValueChange = { name = it.limited(40) },
                     label = { Text(stringResource(R.string.categories_name)) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("category-name"),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     (listOf(initialIcon) + DefaultCategories.icons).distinct().forEach {

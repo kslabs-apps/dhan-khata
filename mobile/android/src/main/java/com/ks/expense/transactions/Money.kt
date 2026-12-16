@@ -21,6 +21,9 @@ object Money {
      * comma anywhere else is no amount: "99,50" may mean 99.50, so it is never read as 9950.
      */
     private val GROUPED = Regex("""[1-9](?:\d?([, \u00A0\u202F])(?:\d{2}\1)*|\d{0,2}([, \u00A0\u202F])(?:\d{3}\2)*)\d{3}(?:\.\d*)?""")
+
+    /** "12,500" of a currency with three decimals may mean 12.500 as well as 12500. */
+    private val TWO_MEANINGS = Regex("""\d+,\d{3}""")
     private val SEPARATORS = setOf(',', ' ', '\u00A0', '\u202F')
 
     /** Digits after the decimal point for [currency]: 2 for INR and USD, 0 for JPY, 3 for KWD. */
@@ -30,14 +33,15 @@ object Money {
 
     /**
      * Reads what the user typed ("1,23,456.5", "99.50", ".5") as minor units of [currency].
-     * Null for empty, zero, negative, too many decimals, too large, wrong grouping, or anything else.
+     * Null for empty, zero, negative, too many decimals, too large, wrong grouping, two meanings, or anything else.
      */
     fun parse(text: String, currency: String): Long? {
         val typed = text.trim()
+        val digits = fractionDigits(currency)
+        if (digits == 3 && TWO_MEANINGS.matches(typed)) return null
         val cleaned = if (GROUPED.matches(typed)) typed.filterNot { it in SEPARATORS } else typed
         if (cleaned.isEmpty() || cleaned == "." || !INPUT.matches(cleaned)) return null
         val value = cleaned.toBigDecimalOrNull() ?: return null
-        val digits = fractionDigits(currency)
         if (value.stripTrailingZeros().scale() > digits) return null
         val minor = try {
             value.movePointRight(digits).setScale(0).longValueExact()
