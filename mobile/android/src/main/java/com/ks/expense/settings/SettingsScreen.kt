@@ -81,7 +81,10 @@ import com.ks.expense.ui.categoryLabel
 import com.ks.expense.ui.label
 import com.ks.expense.reminders.ReminderSettings
 import com.ks.expense.reminders.rememberReminderSwitch
+import com.ks.expense.transactions.limited
+import com.ks.expense.ui.SaveFailed
 import com.ks.expense.ui.money
+import com.ks.expense.ui.rememberSaving
 import com.ks.utility.applock.wipe
 import com.ks.utility.appupdate.AppUpdate
 import com.ks.utility.appupdate.GitHubRepo
@@ -143,6 +146,11 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
             }
             snackbar.showSnackbar(message)
         }
+    }
+
+    /** A write outside a form; says so when it did not work. */
+    fun change(write: suspend () -> Unit) {
+        scope.launch { if (!store.write(write)) snackbar.showSnackbar(resources.getString(R.string.save_failed)) }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -262,7 +270,7 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
                     trailingContent = {
                         Switch(
                             checked = !category.hidden,
-                            onCheckedChange = { show -> scope.launch { store.dao.updateCategory(category.copy(hidden = !show)) } },
+                            onCheckedChange = { show -> change { store.dao.updateCategory(category.copy(hidden = !show)) } },
                             modifier = Modifier.padding(start = 8.dp).semantics {
                                 contentDescription = resources.getString(R.string.categories_show, label)
                             },
@@ -349,11 +357,10 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
             rule = rule,
             categories = categories,
             onSave = {
-                scope.launch { store.dao.updateRule(it) }
-                editingRule = null
+                store.write { store.dao.editRule(rule.id, it, LocalDate.now()) }.also { saved -> if (saved) editingRule = null }
             },
             onDelete = {
-                scope.launch { store.dao.deleteRule(it) }
+                change { store.dao.deleteRule(it) }
                 editingRule = null
             },
             onDismiss = { editingRule = null },
@@ -380,8 +387,7 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
             onSave = { name, icon ->
                 val builtinName = resources.categoryLabel(category.copy(name = null))
                 val newName = name.takeIf { category.builtinKey == null || it != builtinName }
-                scope.launch { store.dao.updateCategory(category.copy(name = newName, icon = icon)) }
-                editing = null
+                store.write { store.dao.updateCategory(category.copy(name = newName, icon = icon)) }.also { if (it) editing = null }
             },
         )
     }
@@ -391,10 +397,9 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
             initialIcon = DefaultCategories.icons.first(),
             onDismiss = { addingCategory = false },
             onSave = { name, icon ->
-                scope.launch {
+                store.write {
                     store.dao.insertCategory(Category(builtinKey = null, name = name, icon = icon, sort = store.dao.maxSort() + 1))
-                }
-                addingCategory = false
+                }.also { if (it) addingCategory = false }
             },
         )
     }
@@ -422,8 +427,8 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
                 TextButton(onClick = {
                     pendingRestore = null
                     report {
-                        store.restore(data)
-                        resources.getQuantityString(R.plurals.data_restored, data.transactions.size, data.transactions.size)
+                        if (store.write { store.restore(data) }) resources.getQuantityString(R.plurals.data_restored, data.transactions.size, data.transactions.size)
+                        else resources.getString(R.string.save_failed)
                     }
                 }) { Text(stringResource(R.string.data_restore)) }
             },
@@ -486,7 +491,8 @@ private fun LanguageChoice() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: () -> Unit, onSave: suspend (String, String) -> Boolean) {
+    val saving = rememberSaving()
     var name by rememberSaveable { mutableStateOf(initialName) }
     var icon by rememberSaveable { mutableStateOf(initialIcon) }
     AlertDialog(
@@ -494,9 +500,10 @@ private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: 
         title = { Text(stringResource(if (initialName.isEmpty()) R.string.categories_add else R.string.common_rename)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SaveFailed(saving)
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.take(40) },
+                    onValueChange = { name = it.limited(40) },
                     label = { Text(stringResource(R.string.categories_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -509,7 +516,7 @@ private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: 
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim(), icon) }) { Text(stringResource(R.string.common_save)) }
+            TextButton(enabled = name.isNotBlank(), onClick = { saving.start { onSave(name.trim(), icon) } }) { Text(stringResource(R.string.common_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )

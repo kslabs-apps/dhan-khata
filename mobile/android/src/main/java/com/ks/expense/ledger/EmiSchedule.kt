@@ -43,6 +43,11 @@ object EmiSchedule {
         return n
     }
 
+    /** The days of every instalment that [unpaidUpTo] counts and of the next one after them. */
+    fun openDays(p: EmiProgress, today: LocalDate): List<LocalDate> =
+        if (p.status != EmiStatus.ACTIVE) emptyList()
+        else (0..unpaidUpTo(p, today)).filter { p.paid + it < p.total }.map { move(p.nextDue, p.debitDay, it.toLong()) }
+
     /** The id of an instalment's transaction. The same instalment always has the same id, so it is never entered twice. */
     fun transactionId(planId: String, index: Int): String = "emi-$planId-$index"
 

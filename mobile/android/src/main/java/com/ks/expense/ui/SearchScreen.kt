@@ -57,6 +57,7 @@ import com.ks.expense.data.TransactionEntity
 import com.ks.expense.reports.Months
 import com.ks.expense.transactions.Search
 import com.ks.expense.transactions.SearchFilter
+import com.ks.expense.transactions.limited
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
@@ -118,7 +119,7 @@ fun SearchScreen(store: ExpenseStore, names: Names, onOpen: (TransactionEntity) 
                 title = {
                     TextField(
                         value = text,
-                        onValueChange = { text = it.take(100) },
+                        onValueChange = { text = it.limited(100) },
                         placeholder = { Text(stringResource(R.string.search_hint)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

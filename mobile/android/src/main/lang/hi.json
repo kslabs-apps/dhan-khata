@@ -191,6 +191,7 @@
   "entry.person": "व्यक्ति: {name}",
   "entry.choose": "चुनें",
   "entry.deleteTitle": "यह एंट्री डिलीट करें?",
+  "save.failed": "यह सेव नहीं हुआ। अगर फ़ोन का स्टोरेज भरा है, तो जगह खाली करें, फिर से कोशिश करें।",
   "entry.deleteOrder": "पहले इसके बाद दर्ज हुए भुगतान डिलीट करें।",
   "entry.currencyTitle": "इस एंट्री की करेंसी",
   "entry.row": "{title}, {detail}, {amount}",

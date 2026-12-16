@@ -191,6 +191,7 @@
   "entry.person": "Person: {name}",
   "entry.choose": "choose",
   "entry.deleteTitle": "Delete this entry?",
+  "save.failed": "This was not saved. If the phone's storage is full, free some space, then try again.",
   "entry.deleteOrder": "Delete the payments recorded after this one first.",
   "entry.currencyTitle": "Currency for this entry",
   "entry.row": "{title}, {detail}, {amount}",

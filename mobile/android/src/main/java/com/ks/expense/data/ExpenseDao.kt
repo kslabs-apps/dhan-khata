@@ -9,6 +9,7 @@ import androidx.room.Update
 import androidx.room.Upsert
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
+import com.ks.expense.recurring.RuleEdit
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 import java.time.LocalTime
@@ -43,6 +44,13 @@ abstract class ExpenseDao {
 
     @Upsert
     abstract suspend fun saveTransaction(entry: TransactionEntity)
+
+    /** A transaction and the rule that repeats it, both or none. */
+    @Transaction
+    open suspend fun saveTransaction(entry: TransactionEntity, rule: RecurringRule?) {
+        saveTransaction(entry)
+        if (rule != null) insertRule(rule)
+    }
 
     @Query("DELETE FROM transactions WHERE id = :id")
     protected abstract suspend fun deleteTransaction(id: String)
@@ -234,6 +242,15 @@ abstract class ExpenseDao {
 
     @Update
     abstract suspend fun updateRule(rule: RecurringRule)
+
+    @Query("SELECT * FROM recurring_rule WHERE id = :id")
+    protected abstract suspend fun rule(id: Long): RecurringRule?
+
+    /** Changes a rule as it is now, not as it was when its form was opened. */
+    @Transaction
+    open suspend fun editRule(id: Long, edit: RuleEdit, today: LocalDate) {
+        rule(id)?.let { updateRule(edit.applyTo(it, today)) }
+    }
 
     @Delete
     abstract suspend fun deleteRule(rule: RecurringRule)

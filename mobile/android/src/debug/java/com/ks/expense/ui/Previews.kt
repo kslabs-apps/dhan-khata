@@ -155,25 +155,25 @@ fun EmiPreview() = InPage("Phone") {
 }
 
 @ScreenPreviews @Composable
-fun QuickAddPreview() = InSheet { EntryForm(null, EntryStart(quickTypes(accounts)), accounts, categories, "INR", { _, _ -> }) }
+fun QuickAddPreview() = InSheet { EntryForm(null, EntryStart(quickTypes(accounts)), accounts, categories, "INR", { _, _ -> true }) }
 
 @ScreenPreviews @Composable
-fun BillPaymentPreview() = InSheet { EntryForm(null, EntryStart(listOf(TxType.CARD_BILL), "card", 2_000_00), accounts, categories, "INR", { _, _ -> }) }
+fun BillPaymentPreview() = InSheet { EntryForm(null, EntryStart(listOf(TxType.CARD_BILL), "card", 2_000_00), accounts, categories, "INR", { _, _ -> true }) }
 
 @ScreenPreviews @Composable
-fun BankFormPreview() = InSheet { BankForm(null, 0, false, "INR", AccountActions()) {} }
+fun BankFormPreview() = InSheet { BankForm(null, 0, false, "INR", AccountActions()) { true } }
 
 @ScreenPreviews @Composable
-fun CardFormPreview() = InSheet { CardForm(accounts[2], CreditCardMetaEntity("card", 1_00_000_00, 10, 31), true, "INR", AccountActions(onClose = {})) { _, _ -> } }
+fun CardFormPreview() = InSheet { CardForm(accounts[2], CreditCardMetaEntity("card", 1_00_000_00, 10, 31), true, "INR", AccountActions(onClose = {})) { _, _ -> true } }
 
 @ScreenPreviews @Composable
-fun PersonFormPreview() = InSheet { PersonForm(accounts[4], true, "INR", AccountActions(onClose = {})) {} }
+fun PersonFormPreview() = InSheet { PersonForm(accounts[4], true, "INR", AccountActions(onClose = {})) { true } }
 
 @ScreenPreviews @Composable
-fun EmiFormPreview() = InSheet { EmiForm(null, false, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }, today, {}) }
+fun EmiFormPreview() = InSheet { EmiForm(null, false, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }, today, { true }) }
 
 @ScreenPreviews @Composable
-fun EmiClosePreview() = InSheet { EmiPaymentForm(emis[0], true, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }) { _, _, _ -> } }
+fun EmiClosePreview() = InSheet { EmiPaymentForm(emis[0], true, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }) { _, _, _ -> true } }
 
 @ScreenPreviews @Composable
 fun SettingsPartsPreview() = InSheet {

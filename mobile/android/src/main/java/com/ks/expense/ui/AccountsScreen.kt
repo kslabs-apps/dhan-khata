@@ -102,12 +102,14 @@ internal fun CardNumbers(card: CardView, today: LocalDate, all: Boolean = false)
     val currency = card.account.currency
     if (s.billedUnpaidDueMinor > 0) {
         Line(stringResource(R.string.card_to_pay), money(s.billedUnpaidDueMinor, currency), strong = true)
-        val late = s.dueDate.isBefore(today)
-        Text(
-            stringResource(if (late) R.string.due_overdue else R.string.due_on, shortDate(s.dueDate)),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        s.bills.forEach {
+            val late = it.due.isBefore(today)
+            Line(
+                stringResource(if (late) R.string.due_overdue else R.string.due_on, shortDate(it.due)),
+                if (s.bills.size > 1) money(it.amountMinor, currency) else "",
+                color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     } else {
         Quiet(stringResource(R.string.card_paid))
     }

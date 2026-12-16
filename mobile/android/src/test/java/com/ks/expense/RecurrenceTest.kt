@@ -1,5 +1,7 @@
 package com.ks.expense
 
+import com.ks.expense.recurring.RuleEdit
+import com.ks.expense.data.RecurringRule
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
 import org.junit.Assert.assertEquals
@@ -46,5 +48,32 @@ class RecurrenceTest {
     @Test fun cycleKeys() {
         assertEquals(Cycle.MONTHLY, Cycle.parse(" Monthly "))
         assertEquals(null, Cycle.parse("daily"))
+    }
+
+    private fun rule(nextDue: String, active: Boolean = true) =
+        RecurringRule(5, 64_900, "INR", 3, "Netflix", "monthly", 31, LocalDate.parse(nextDue).toEpochDay(), active, 1)
+    private fun edit(active: Boolean, picked: String? = null, cycle: Cycle = Cycle.MONTHLY) =
+        RuleEdit(70_000, 4, "Netflix", cycle, picked?.let { LocalDate.parse(it).toEpochDay() }, active)
+    private fun RecurringRule.due() = LocalDate.ofEpochDay(nextDue).toString()
+
+    // issue: EM-002
+    @Test fun aRuleThatIsTurnedBackOnSkipsWhatItMissed() {
+        val today = LocalDate.parse("2026-12-17")
+        val on = edit(active = true).applyTo(rule("2026-06-30", active = false), today)
+        assertEquals("2026-12-31" to 31, on.due() to on.anchorDay)
+        assertEquals("due today is not missed", "2026-12-17", edit(true).applyTo(rule("2026-12-17", active = false), today).due())
+        assertEquals("2026-12-18", edit(true, cycle = Cycle.WEEKLY).applyTo(rule("2026-12-04", active = false), today).due())
+        // While it stays paused, or was never paused, its date stays.
+        assertEquals("2026-06-30", edit(false).applyTo(rule("2026-06-30", active = false), today).due())
+        assertEquals("2026-12-16", edit(true).applyTo(rule("2026-12-16"), today).due())
+    }
+
+    // issue: EM-006
+    @Test fun anEditTakesTheDateTheRuleHasNow() {
+        val today = LocalDate.parse("2026-12-17")
+        val moved = edit(active = true).applyTo(rule("2027-01-31"), today)
+        assertEquals(listOf<Any>("2027-01-31", 31, 70_000L, 4L), listOf(moved.due(), moved.anchorDay, moved.amountMinor, moved.categoryId))
+        val picked = edit(active = true, picked = "2026-12-20").applyTo(rule("2027-01-31"), today)
+        assertEquals("2026-12-20" to 20, picked.due() to picked.anchorDay)
     }
 }

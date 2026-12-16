@@ -1,5 +1,8 @@
 package com.ks.expense.ledger
 
+import com.ks.expense.reminders.ReminderDays
+import com.ks.expense.accounts.DueKind
+import com.ks.expense.accounts.DueItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -143,5 +146,50 @@ class CreditCardCycleEngineTest {
     @Test fun anEmptyCardOwesNothing() {
         val s = status("2026-06-20")
         assertEquals(listOf(0L, 0L, 0L, 0L), listOf(s.billedUnpaidDueMinor, s.totalOutstandingMinor, s.unbilledMinor, s.utilizationBps))
+    }
+
+    // issue: EM-004
+    @Test fun everyBillStaysWithItsDayUntilTheDayAfterAndIsRemindedOf() {
+        for (statement in 1..31) for (due in 1..31) {
+            val c = card.copy(statementDay = statement, dueDay = due)
+            var close = CreditCardCycleEngine.lastClose(statement, day("2026-12-31"))
+            while (close.year < 2029) {
+                val next = CreditCardCycleEngine.lastClose(statement, close.plusDays(31).let { if (CreditCardCycleEngine.lastClose(statement, it) == close) it.plusDays(1) else it })
+                val want = CreditCardCycleEngine.dueDate(close, statement, due)
+                val entries = listOf(buy(100, close.toString()), buy(7, next.toString()))
+                val reminded = mutableListOf<LocalDate>()
+                var today = close
+                while (!today.isAfter(want.plusDays(1))) {
+                    val status = CreditCardCycleEngine.status(c, entries, today)
+                    val bill = status.bills.singleOrNull { it.due == want }
+                    val both = !today.isBefore(next) && CreditCardCycleEngine.dueDate(next, statement, due) == want
+                    assertEquals("bill $statement due $due on $today", if (both) 107L else 100L, bill?.amountMinor)
+                    assertEquals(want, status.dueDate)
+                    assertEquals(status.billedUnpaidDueMinor, status.bills.sumOf { it.amountMinor })
+                    val items = listOf(DueItem(DueKind.CARD, "card", "Card", bill!!.amountMinor, "INR", bill.due))
+                    if (ReminderDays.toShow(items, today.minusDays(1), today).isNotEmpty()) reminded += today
+                    today = today.plusDays(1)
+                }
+                assertEquals("bill $statement due $due", listOf(want.minusDays(3), want, want.plusDays(1)).filter { !it.isBefore(close) }, reminded)
+                close = next
+            }
+        }
+    }
+
+    // issue: EM-004
+    @Test fun anOldBillAndTheNewOneHaveTheirOwnDays() {
+        fun bills(today: String, vararg entries: LedgerEntry, added: String = "2026-01-01", opening: Long = 0) = CreditCardCycleEngine
+            .status(card.copy(dueDay = 14, addedOn = day(added), openingOwedMinor = opening), entries.toList(), day(today)).bills.map { it.amountMinor to it.due.toString() }
+        val bought = arrayOf(buy(1_000, "2026-05-10"), buy(300, "2026-06-10"))
+        assertEquals(listOf(1_000L to "2026-06-14"), bills("2026-06-14", *bought))
+        assertEquals(listOf(1_000L to "2026-06-14", 300L to "2026-07-14"), bills("2026-06-15", *bought))
+        // A payment is for the oldest bill first; what is left after the next bill is carried into it.
+        assertEquals(listOf(100L to "2026-06-14", 300L to "2026-07-14"), bills("2026-06-16", *bought, pay(900, "2026-06-16")))
+        assertEquals(listOf(200L to "2026-07-14"), bills("2026-06-16", *bought, pay(1_100, "2026-06-16")))
+        assertEquals(listOf(1_300L to "2026-07-14"), bills("2026-07-15", *bought))
+        // The opening balance is in the bill that was the last one when the card was added, never in an older one.
+        assertEquals(listOf(500L to "2026-07-14"), bills("2026-06-20", added = "2026-06-20", opening = 500))
+        assertEquals(listOf(500L to "2026-07-14"), bills("2026-06-15", added = "2026-06-15", opening = 500))
+        assertEquals(listOf(500L to "2026-06-14"), bills("2026-06-15", added = "2026-06-14", opening = 500))
     }
 }

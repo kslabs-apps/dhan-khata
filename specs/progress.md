@@ -25,9 +25,11 @@ Updated 2026-12-17. Both halves of [Build plan v2](plan-v2.md) are built. Branch
 
 Safe-to-Spend is deferred by the owner.
 
+The faults of the review of 2026-12-17 are fixed, each with a test: [Issues](issues.md) `EM-001` to `EM-011`.
+
 ## Next step
 
-1. Push, pull requests and the DEV build (the orchestrator); the release workflow's first run with the self-test.
+1. Pull request 2 (`feat/v2-screens`): push the review fixes and merge (the orchestrator); then the DEV build and the release workflow's first run with the self-test.
 2. The owner looks at the DEV build and confirms the assumptions below.
 3. New phone screenshots for [Google Play](google-play.md).
 

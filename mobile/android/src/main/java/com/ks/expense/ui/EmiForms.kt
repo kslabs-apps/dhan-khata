@@ -31,7 +31,7 @@ fun EmiForm(
     paidHere: Boolean,
     sources: List<AccountEntity>,
     today: LocalDate,
-    onSave: (EmiPlanEntity) -> Unit,
+    onSave: suspend (EmiPlanEntity) -> Boolean,
     onDelete: (() -> Unit)? = null,
 ) {
     var title by rememberSaveable { mutableStateOf(existing?.title.orEmpty()) }
@@ -115,7 +115,7 @@ private fun CountField(text: String, onChange: (String) -> Unit, label: String, 
 
 /** Records what was paid: the next instalment, or the amount that closes the EMI early. Both exactly as typed. */
 @Composable
-fun EmiPaymentForm(plan: EmiPlanEntity, closing: Boolean, sources: List<AccountEntity>, onSave: (accountId: String, amountMinor: Long, occurredAtMs: Long) -> Unit) {
+fun EmiPaymentForm(plan: EmiPlanEntity, closing: Boolean, sources: List<AccountEntity>, onSave: suspend (accountId: String, amountMinor: Long, occurredAtMs: Long) -> Boolean) {
     val zone = ZoneId.systemDefault()
     var amount by rememberSaveable { mutableStateOf(if (closing) "" else Money.toInput(plan.emiAmountMinor, plan.currency)) }
     var sourceId by rememberSaveable { mutableStateOf(plan.sourceAccountId) }

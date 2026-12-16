@@ -34,16 +34,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,12 +56,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ks.expense.R
 import com.ks.expense.reports.Total
+import com.ks.expense.transactions.AMOUNT_LENGTH
 import com.ks.expense.transactions.Money
+import com.ks.expense.transactions.limited
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /** A group of things that belong together: one surface step with a hairline, no shadow (the suite's DESIGN.md). */
 @Composable
@@ -106,11 +115,11 @@ fun BigTotals(totals: List<Total>, defaultCurrency: String) {
 
 /** A name on the left and its value on the right; a long one takes a second line instead of being cut. */
 @Composable
-fun Line(label: String, value: String, strong: Boolean = false) {
+fun Line(label: String, value: String, strong: Boolean = false, color: Color = Color.Unspecified) {
     val style = if (strong) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(label, style = style, modifier = Modifier.weight(1f))
-        Text(value, style = style, textAlign = TextAlign.End)
+        Text(label, style = style, color = color, modifier = Modifier.weight(1f))
+        if (value.isNotEmpty()) Text(value, style = style, color = color, textAlign = TextAlign.End)
     }
 }
 
@@ -127,24 +136,58 @@ fun FormSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) { content() }
 }
 
-/** What is in a [FormSheet]. */
+/**
+ * Saving what is in a form. A write that fails (the phone's storage is full, say) leaves the form open with
+ * everything typed in it, and [SaveFailed] says so.
+ */
+@Stable
+class Saving(private val scope: CoroutineScope) {
+    private var busy = false
+    var failed by mutableStateOf(false)
+        private set
+
+    /** [write] closes the form when it worked and returns false when not. Two quick taps write once. */
+    fun start(write: suspend () -> Boolean) {
+        if (busy) return
+        busy = true
+        failed = false
+        scope.launch {
+            if (!write()) {
+                failed = true
+                busy = false
+            }
+        }
+    }
+}
+
 @Composable
-fun Form(title: String, canSave: Boolean, onSave: () -> Unit, saveLabel: String = stringResource(R.string.common_save), content: @Composable ColumnScope.() -> Unit) {
-    // Two quick taps save once: the sheet goes away only with the next frame.
-    var saved by remember { mutableStateOf(false) }
+fun rememberSaving(): Saving = rememberCoroutineScope().let { scope -> remember { Saving(scope) } }
+
+@Composable
+fun SaveFailed(saving: Saving) {
+    if (saving.failed) {
+        Text(
+            stringResource(R.string.save_failed),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("save-failed").semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+/** What is in a [FormSheet]. [onSave] is the write of [Saving.start]. */
+@Composable
+fun Form(title: String, canSave: Boolean, onSave: suspend () -> Boolean, saveLabel: String = stringResource(R.string.common_save), content: @Composable ColumnScope.() -> Unit) {
+    val saving = rememberSaving()
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 16.dp).imePadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
-            Button(enabled = canSave, onClick = {
-                if (!saved) {
-                    saved = true
-                    onSave()
-                }
-            }) { Text(saveLabel) }
+            Button(enabled = canSave, onClick = { saving.start(onSave) }) { Text(saveLabel) }
         }
+        SaveFailed(saving)
         content()
     }
 }
@@ -171,7 +214,7 @@ fun AmountField(
     val below: String? = if (valid) hint else stringResource(R.string.expense_amount_invalid)
     OutlinedTextField(
         value = text,
-        onValueChange = { onChange(it.take(20)) },
+        onValueChange = { onChange(it.limited(AMOUNT_LENGTH)) },
         label = { Text(label) },
         prefix = { Text(Money.symbol(currency, appLocale()) + " ") },
         singleLine = true,
@@ -187,7 +230,7 @@ fun AmountField(
 fun TextLine(text: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, limit: Int = 60) {
     OutlinedTextField(
         value = text,
-        onValueChange = { onChange(it.take(limit)) },
+        onValueChange = { onChange(it.limited(limit)) },
         label = { Text(label) },
         singleLine = true,
         modifier = modifier.fillMaxWidth(),

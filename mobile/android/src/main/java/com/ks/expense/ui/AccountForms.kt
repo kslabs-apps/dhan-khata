@@ -25,14 +25,19 @@ data class AccountActions(val onClose: (() -> Unit)? = null, val onDelete: (() -
 
 /** A bank or cash account. [balanceMinor] is what it holds now; a changed one moves its opening balance by the same amount. */
 @Composable
-fun BankForm(existing: AccountEntity?, balanceMinor: Long, used: Boolean, defaultCurrency: String, actions: AccountActions, onSave: (AccountEntity) -> Unit) {
+fun BankForm(existing: AccountEntity?, balanceMinor: Long, used: Boolean, defaultCurrency: String, actions: AccountActions, onSave: suspend (AccountEntity) -> Boolean) {
     val shownName = existing?.let { accountLabel(it) }.orEmpty()
     var name by rememberSaveable { mutableStateOf(shownName) }
     var cash by rememberSaveable { mutableStateOf(existing?.type == AccountType.CASH) }
     var currency by rememberSaveable { mutableStateOf(existing?.currency ?: defaultCurrency) }
-    var balance by rememberSaveable { mutableStateOf(if (balanceMinor == 0L) "" else Money.toInput(balanceMinor, currency)) }
-    val amount = Money.parseSigned(balance, currency)
-    val opening = amount?.let { (existing?.openingBalanceMinor ?: 0) + it - balanceMinor }?.takeIf { it in -Money.MAX_MINOR..Money.MAX_MINOR }
+    // Null until it is changed: then it shows the balance as it is, also when an expense is added meanwhile.
+    var typed by rememberSaveable { mutableStateOf<String?>(null) }
+    val balance = typed ?: if (balanceMinor == 0L) "" else Money.toInput(balanceMinor, existing?.currency ?: currency)
+    val opening = if (typed == null && existing != null && currency == existing.currency) {
+        existing.openingBalanceMinor
+    } else {
+        Money.parseSigned(balance, currency)?.let { (existing?.openingBalanceMinor ?: 0) + it - balanceMinor }?.takeIf { it in -Money.MAX_MINOR..Money.MAX_MINOR }
+    }
     Form(
         title = if (existing == null) stringResource(R.string.accounts_add_bank) else shownName,
         canSave = name.isNotBlank() && opening != null,
@@ -58,7 +63,7 @@ fun BankForm(existing: AccountEntity?, balanceMinor: Long, used: Boolean, defaul
             }
         }
         AmountField(
-            balance, { balance = it }, currency, stringResource(R.string.account_balance_now), Modifier.testTag("balance"),
+            balance, { typed = it }, currency, stringResource(R.string.account_balance_now), Modifier.testTag("balance"),
             hint = stringResource(R.string.account_balance_hint), valid = opening != null, signed = true,
         )
         ActionButtons(existing, actions)
@@ -73,7 +78,7 @@ fun CardForm(
     used: Boolean,
     defaultCurrency: String,
     actions: AccountActions,
-    onSave: (AccountEntity, CreditCardMetaEntity) -> Unit,
+    onSave: suspend (AccountEntity, CreditCardMetaEntity) -> Boolean,
 ) {
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var currency by rememberSaveable { mutableStateOf(existing?.currency ?: defaultCurrency) }
@@ -111,7 +116,7 @@ fun CardForm(
 
 /** Someone who borrows or lends, with what was open before. */
 @Composable
-fun PersonForm(existing: AccountEntity?, used: Boolean, defaultCurrency: String, actions: AccountActions, onSave: (AccountEntity) -> Unit) {
+fun PersonForm(existing: AccountEntity?, used: Boolean, defaultCurrency: String, actions: AccountActions, onSave: suspend (AccountEntity) -> Boolean) {
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var note by rememberSaveable { mutableStateOf(existing?.contactNote.orEmpty()) }
     var currency by rememberSaveable { mutableStateOf(existing?.currency ?: defaultCurrency) }

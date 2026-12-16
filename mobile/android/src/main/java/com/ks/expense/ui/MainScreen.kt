@@ -65,7 +65,6 @@ import com.ks.expense.reports.Insights
 import com.ks.expense.reports.Months
 import com.ks.expense.reports.Period
 import com.ks.expense.settings.SettingsScreen
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.Serializable
 import java.time.LocalDate
@@ -230,12 +229,17 @@ fun MainScreen(
     }
 
     val close = { sheet = null }
+    /** What a form writes. The form closes when it worked; otherwise it stays with what was typed. */
+    suspend fun save(write: suspend () -> Unit): Boolean = store.write(write).also { if (it) close() }
+    /** Any other write; says so when it did not work. */
+    fun change(write: suspend () -> Unit) {
+        scope.launch { if (!store.write(write)) snackbar.showSnackbar(resources.getString(R.string.save_failed)) }
+    }
     when (val s = sheet) {
         null -> Unit
         is Sheet.Add -> FormSheet(close) {
             EntryForm(null, s.start, all, categories, defaultCurrency, onSave = { entry, repeat ->
-                scope.launch { store.save(entry, repeat, zone) }
-                close()
+                save { store.save(entry, repeat, zone) }
             })
         }
         is Sheet.Edit -> {
@@ -243,8 +247,7 @@ fun MainScreen(
             entry?.takeIf { it.id == s.entryId }?.let { existing ->
                 FormSheet(close) {
                     EntryForm(existing, EntryStart(listOf(existing.txType)), all, categories, defaultCurrency, onSave = { changed, _ ->
-                        scope.launch { store.save(changed, null, zone) }
-                        close()
+                        save { store.save(changed, null, zone) }
                     }, onDelete = { asked = Asked.ENTRY })
                 }
             }
@@ -255,13 +258,21 @@ fun MainScreen(
                     onDelete = {
                         asked = null
                         close()
-                        scope.launch { if (!store.ledger.delete(s.entryId)) snackbar.showSnackbar(resources.getString(R.string.entry_delete_order)) }
+                        scope.launch {
+                            var deleted = true
+                            val message = when {
+                                !store.write { deleted = store.ledger.delete(s.entryId) } -> R.string.save_failed
+                                !deleted -> R.string.entry_delete_order
+                                else -> return@launch
+                            }
+                            snackbar.showSnackbar(resources.getString(message))
+                        }
                     },
                     onDismiss = { asked = null },
                 )
             }
         }
-        is Sheet.Account -> AccountSheet(store, scope, overview, s, defaultCurrency, close, askDelete = asked == Asked.ACCOUNT, onAsk = { asked = if (it) Asked.ACCOUNT else null }) {
+        is Sheet.Account -> AccountSheet(store, ::save, ::change, overview, s, defaultCurrency, close, askDelete = asked == Asked.ACCOUNT, onAsk = { asked = if (it) Asked.ACCOUNT else null }) {
             close()
             asked = null
             back()
@@ -274,8 +285,7 @@ fun MainScreen(
             if (ready) {
                 FormSheet(close) {
                     EmiForm(existing, paidHere == true, sources, today, onSave = { plan ->
-                        scope.launch { store.dao.saveEmiPlan(plan) }
-                        close()
+                        save { store.dao.saveEmiPlan(plan) }
                     }, onDelete = if (existing != null) ({ asked = Asked.EMI }) else null)
                 }
             }
@@ -284,7 +294,7 @@ fun MainScreen(
                     asked = null
                     close()
                     back()
-                    scope.launch { store.dao.deleteEmiPlan(existing.id) }
+                    change { store.dao.deleteEmiPlan(existing.id) }
                 }, onDismiss = { asked = null })
             }
         }
@@ -292,8 +302,7 @@ fun MainScreen(
             FormSheet(close) {
                 val sources = all.filter { it.type in TxType.EMI_PAYMENT.accounts && (!it.isArchived || it.id == plan.sourceAccountId) }
                 EmiPaymentForm(plan, s.closing, sources) { account, amount, at ->
-                    close()
-                    scope.launch { if (s.closing) store.ledger.closeEmi(plan.id, account, amount, at) else store.ledger.payInstalment(plan.id, account, amount, at) }
+                    save { if (s.closing) store.ledger.closeEmi(plan.id, account, amount, at) else store.ledger.payInstalment(plan.id, account, amount, at) }
                 }
             }
         }
@@ -307,8 +316,7 @@ fun MainScreen(
             currency = current?.currency ?: defaultCurrency,
             currentMinor = current?.amountMinor,
             onSave = { amount ->
-                scope.launch { store.dao.setBudget(category?.id, amount, current?.currency ?: defaultCurrency) }
-                budgetTarget = null
+                store.write { store.dao.setBudget(category?.id, amount, current?.currency ?: defaultCurrency) }.also { if (it) budgetTarget = null }
             },
             onDismiss = { budgetTarget = null },
         )
@@ -319,8 +327,10 @@ fun MainScreen(
 @Composable
 private fun AccountSheet(
     store: ExpenseStore,
-    /** The screen's, which stays after the sheet is closed. */
-    scope: CoroutineScope,
+    /** Writes and closes the sheet; false leaves it open, because nothing was saved. */
+    save: suspend (suspend () -> Unit) -> Boolean,
+    /** Writes while the sheet closes. */
+    change: (suspend () -> Unit) -> Unit,
     overview: Overview?,
     sheet: Sheet.Account,
     defaultCurrency: String,
@@ -341,7 +351,7 @@ private fun AccountSheet(
         AccountActions(
             onClose = if (used || existing.isArchived) {
                 {
-                    scope.launch { store.dao.saveAccount(existing.copy(isArchived = !existing.isArchived), null) }
+                    change { store.dao.saveAccount(existing.copy(isArchived = !existing.isArchived), null) }
                     close()
                 }
             } else {
@@ -351,14 +361,11 @@ private fun AccountSheet(
         )
     }
     FormSheet(close) {
-        val save: (AccountEntity, CreditCardMetaEntity?) -> Unit = { account, meta ->
-            scope.launch { store.dao.saveAccount(account, meta) }
-            close()
-        }
+        val saveAccount: suspend (AccountEntity, CreditCardMetaEntity?) -> Boolean = { account, meta -> save { store.dao.saveAccount(account, meta) } }
         when (sheet.type) {
-            AccountType.CREDIT_CARD -> CardForm(existing, card?.meta, used, defaultCurrency, actions, save)
-            AccountType.PERSON_IOU -> PersonForm(existing, used, defaultCurrency, actions) { save(it, null) }
-            else -> BankForm(existing, view?.balanceMinor ?: 0, used, defaultCurrency, actions) { save(it, null) }
+            AccountType.CREDIT_CARD -> CardForm(existing, card?.meta, used, defaultCurrency, actions, saveAccount)
+            AccountType.PERSON_IOU -> PersonForm(existing, used, defaultCurrency, actions) { saveAccount(it, null) }
+            else -> BankForm(existing, view?.balanceMinor ?: 0, used, defaultCurrency, actions) { saveAccount(it, null) }
         }
     }
     if (askDelete && existing != null) {
@@ -366,7 +373,7 @@ private fun AccountSheet(
             stringResource(R.string.common_confirm_delete_title, existing.name),
             stringResource(R.string.common_confirm_cannot_undo),
             onDelete = {
-                scope.launch { store.dao.deleteAccount(existing.id) }
+                change { store.dao.deleteAccount(existing.id) }
                 onGone()
             },
             onDismiss = { onAsk(false) },

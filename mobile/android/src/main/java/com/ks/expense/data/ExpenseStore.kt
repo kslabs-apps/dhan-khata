@@ -1,7 +1,9 @@
 package com.ks.expense.data
 
 import android.content.Context
+import android.database.SQLException
 import android.net.Uri
+import android.util.Log
 import com.ks.expense.BuildConfig
 import com.ks.expense.accounts.Overview
 import com.ks.expense.backup.BackupData
@@ -25,6 +27,8 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** The database plus the file work (export, backup, restore) through the Storage Access Framework. */
 class ExpenseStore(private val context: Context, val database: ExpenseDatabase, val settings: AppSettings) {
@@ -33,11 +37,40 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
     /** Everything that writes transactions. */
     val ledger = TransactionRepository(database.dao())
 
+    /**
+     * Writes to the database, to the end even when the screen goes away. False when the phone could not
+     * save it (its storage is full, say): then nothing of it was saved, because [block] is one transaction.
+     */
+    suspend fun write(block: suspend () -> Unit): Boolean {
+        val saved = withContext(NonCancellable) {
+            try {
+                block()
+                true
+            } catch (e: SQLException) {
+                // The kind of failure only: a message could name what is in the database.
+                Log.e("KsExpense", "Not saved: ${e.javaClass.simpleName}")
+                false
+            }
+        }
+        // A form that is gone has nothing to close any more.
+        currentCoroutineContext().ensureActive()
+        return saved
+    }
+
     /** The accounts, cards, people and EMIs as of [today], again after every change. */
     fun overview(today: LocalDate): Flow<Overview> =
-        combine(dao.accounts(), dao.cards(), dao.emiPlans(), dao.accountSumsFlow(), dao.cardEntries()) { accounts, cards, plans, sums, entries ->
+        combine(accounts(), dao.cards(), dao.emiPlans(), dao.accountSumsFlow(), dao.cardEntries()) { accounts, cards, plans, sums, entries ->
             Overview.build(accounts, cards, plans, sums, entries, today)
         }.flowOn(Dispatchers.Default)
+
+    /**
+     * The first account ("Cash") is made in rupees before the person picks a currency. While it has no opening
+     * balance its currency says nothing about money in it, so it is the default currency then. Shown only:
+     * every entry keeps its own currency, and balances are kept per currency.
+     */
+    private fun accounts(): Flow<List<AccountEntity>> = combine(dao.accounts(), settings.defaultCurrency) { accounts, currency ->
+        accounts.map { DefaultAccount.shown(it, currency) }
+    }
 
     /** Writes every transaction as CSV to [uri]; returns how many. */
     suspend fun exportCsv(uri: Uri, zone: ZoneId, category: (Category) -> String, type: (TxType) -> String, account: (AccountEntity) -> String): Int {
@@ -126,42 +159,39 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
      */
     suspend fun save(entry: TransactionEntity, repeat: Cycle?, zone: ZoneId) {
         require(repeat == null || (entry.txType == TxType.EXPENSE && entry.accountId == DefaultAccount.ID)) { "this cannot repeat" }
-        ledger.save(entry)
-        if (repeat != null) {
+        val rule = repeat?.let {
             val date = Months.localDate(entry.occurredAtMs, zone)
-            dao.insertRule(
-                RecurringRule(
-                    amountMinor = entry.amountMinor,
-                    currency = entry.currency,
-                    categoryId = entry.categoryId!!,
-                    note = entry.note.orEmpty(),
-                    cycle = repeat.key,
-                    anchorDay = date.dayOfMonth,
-                    nextDue = Recurrence.next(date, repeat, date.dayOfMonth).toEpochDay(),
-                    createdAt = System.currentTimeMillis(),
-                ),
+            RecurringRule(
+                amountMinor = entry.amountMinor,
+                currency = entry.currency,
+                categoryId = entry.categoryId!!,
+                note = entry.note.orEmpty(),
+                cycle = repeat.key,
+                anchorDay = date.dayOfMonth,
+                nextDue = Recurrence.next(date, repeat, date.dayOfMonth).toEpochDay(),
+                createdAt = System.currentTimeMillis(),
             )
         }
+        ledger.save(entry, rule)
     }
 
     /** Recurring rules from ks-tv-launcher's subscriptions, each starting on its next date (never in the past). */
     suspend fun importSubscriptions(rows: List<SubscriptionCsv.Row>, categoryId: Long, today: LocalDate): Int {
         val now = System.currentTimeMillis()
-        rows.forEach { row ->
+        val rules = rows.map { row ->
             val anchor = row.nextDue.dayOfMonth
-            dao.insertRule(
-                RecurringRule(
-                    amountMinor = row.amountMinor,
-                    currency = row.currency,
-                    categoryId = categoryId,
-                    note = row.name,
-                    cycle = row.cycle.key,
-                    anchorDay = anchor,
-                    nextDue = Recurrence.rollForward(row.nextDue, row.cycle, anchor, today).toEpochDay(),
-                    createdAt = now,
-                ),
+            RecurringRule(
+                amountMinor = row.amountMinor,
+                currency = row.currency,
+                categoryId = categoryId,
+                note = row.name,
+                cycle = row.cycle.key,
+                anchorDay = anchor,
+                nextDue = Recurrence.rollForward(row.nextDue, row.cycle, anchor, today).toEpochDay(),
+                createdAt = now,
             )
         }
+        dao.insertRules(rules)
         return rows.size
     }
 

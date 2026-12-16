@@ -155,6 +155,7 @@ Owner's decisions of 2026-12-16, which replace the first version of this section
 - Due date: the due day after `lastClose`, in the same month when the due day comes after the bill day, otherwise in the next month.
 - Charged: the opening balance, every `EXPENSE` and every `EMI_PAYMENT` on the card. Credits: every `CARD_BILL` and `CARD_REFUND`.
 - **To pay now** = what was charged up to `lastClose`, less all credits, never below zero. An unpaid older bill stays in it.
+- **Open bills:** the bill before the last one keeps its own due date while it is not paid, because it can be due on the next bill date or the day before it. When one more bill is made, what is left of it is carried into the newer one. Credits pay the oldest bill first. The two open bills add up to "To pay now".
 - **Owed in all** = everything charged, less all credits, never below zero. **Not billed yet** = the difference of the two.
 - Part of the limit used = owed in all / limit, in hundredths of a percent; none without a limit.
 
@@ -165,13 +166,13 @@ Owner's decisions of 2026-12-16, which replace the first version of this section
 | Question | Built as |
 |---|---|
 | Bill, due and EMI days 29 to 31 | Allowed; a shorter month uses its last day. If that puts the due date on the bill date, it is in the next month |
-| A card's opening balance | What was owed when the card was added. It counts as already billed, so it is part of "To pay now" from the first day |
+| A card's opening balance | What was owed when the card was added. It counts as already billed, so it is part of "To pay now" from the first day, with the due date of the last bill before that day |
 | The rest of an EMI and the card's limit | Not in the used limit: only the bank knows what it holds back. The screen says so |
 | Instalments paid before the EMI was added | Only counted; no transactions and no spending are made for them |
 | The instalment typed for a plan | Only fills in the amount field of the next payment, where it can be changed |
 | Due dates of loans to and from people | None: database version 4 has no field for them, so there are no reminders for them |
 | Recurring expenses | Always paid from the first account ("Cash"); Repeat is offered only there, because a rule has no account in version 4 |
-| Cash | Listed with the bank accounts |
+| Cash | Listed with the bank accounts. Until it has an opening balance it is shown in the default currency; no amount is converted |
 
 Columns of version 4 that nothing uses: `emi_plans.annual_interest_bps`, `emi_plans.auto_log_on_due`.
 

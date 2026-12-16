@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.ks.expense.R
 import com.ks.expense.transactions.Currencies
+import com.ks.expense.transactions.limited
 
 /** Picks a currency: common ones first, a search field for the rest. */
 @Composable
@@ -40,7 +41,7 @@ fun CurrencyPicker(title: String, selected: String, onPick: (String) -> Unit, on
             Column {
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it.take(40) },
+                    onValueChange = { text = it.limited(40) },
                     placeholder = { Text(stringResource(R.string.common_search)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("currency-search"),

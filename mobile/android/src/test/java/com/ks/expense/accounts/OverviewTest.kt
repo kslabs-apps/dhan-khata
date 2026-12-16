@@ -1,5 +1,8 @@
 package com.ks.expense.accounts
 
+import java.time.ZoneId
+import com.ks.expense.reminders.ReminderDays
+import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.AccountSum
 import com.ks.expense.data.CreditCardMetaEntity
@@ -17,8 +20,10 @@ import java.time.LocalDate
 
 class OverviewTest {
     private val today = LocalDate.parse("2026-12-16")
+    private val zone = ZoneId.of("Asia/Kolkata")
+    private val added = LocalDate.parse("2026-12-11").atStartOfDay(zone).toInstant().toEpochMilli()
     private fun account(id: String, type: AccountType, opening: Long = 0, currency: String = "INR", closed: Boolean = false) =
-        AccountEntity(id, id, type, currency, opening, isArchived = closed, createdAtEpochMs = 1)
+        AccountEntity(id, id, type, currency, opening, isArchived = closed, createdAtEpochMs = added)
 
     private val accounts = listOf(
         account("bank", AccountType.BANK_UPI, 50_000), account("cash", AccountType.CASH), account("old", AccountType.BANK_UPI, 900, closed = true),
@@ -40,7 +45,7 @@ class OverviewTest {
         AccountSum("blue", "INR", -400), AccountSum("ravi", "USD", -30), AccountSum("asha", "INR", -250), AccountSum("cash", "EUR", 0),
     )
     private val phone = EmiPlanEntity("p", "Phone", "blue", emiAmountMinor = 4_001, totalMonths = 12, paidMonths = 4, debitDay = 5, nextDueEpochDay = LocalDate.parse("2026-11-05").toEpochDay())
-    private val view = Overview.build(accounts, cards, listOf(phone, phone.copy(id = "q", status = EmiStatus.FORECLOSED)), sums, entries, today)
+    private val view = Overview.build(accounts, cards, listOf(phone, phone.copy(id = "q", status = EmiStatus.FORECLOSED)), sums, entries, today, zone)
 
     @Test fun accountsAndPeople() {
         assertEquals(listOf("bank", "cash", "old"), view.accounts.map { it.account.id })
@@ -67,12 +72,14 @@ class OverviewTest {
         assertEquals(
             listOf(
                 DueItem(DueKind.EMI, "p", "Phone", 4_001, "INR", LocalDate.parse("2026-11-05")),
+                DueItem(DueKind.EMI, "p", "Phone", 4_001, "INR", LocalDate.parse("2026-12-05")),
                 DueItem(DueKind.CARD, "blue", "blue", 400, "INR", LocalDate.parse("2026-12-20")),
                 DueItem(DueKind.CARD, "gold", "gold", 2_000, "INR", LocalDate.parse("2026-12-28")),
+                DueItem(DueKind.EMI, "p", "Phone", 4_001, "INR", LocalDate.parse("2027-01-05")),
             ),
             view.due,
         )
-        assertEquals(2, view.dueUpTo(today.plusDays(7)).size)
+        assertEquals(3, view.dueUpTo(today.plusDays(7)).size)
     }
 
     @Test fun takingBackAPaymentOfAnEmi() {
@@ -82,5 +89,31 @@ class OverviewTest {
         val closed = phone.copy(status = EmiStatus.FORECLOSED)
         assertEquals(null, closed.without(EmiSchedule.transactionId("p", 4)))
         assertEquals(phone, closed.without(EmiSchedule.closingId("p")))
+    }
+
+    // issue: EM-008
+    @Test fun anInstalmentThatIsNotRecordedDoesNotHideTheLaterOnes() {
+        fun days(plan: EmiPlanEntity) = Overview.build(accounts, cards, listOf(plan), emptyList(), emptyList(), today, zone).due.filter { it.kind == DueKind.EMI }.map { it.date.toString() }
+        assertEquals(listOf("2026-11-05", "2026-12-05", "2027-01-05"), days(phone))
+        assertEquals("none after the last one", listOf("2026-11-05", "2026-12-05"), days(phone.copy(paidMonths = 10)))
+        assertEquals(listOf("2027-01-05"), days(phone.copy(nextDueEpochDay = LocalDate.parse("2027-01-05").toEpochDay())))
+        assertEquals(emptyList<String>(), days(phone.copy(status = EmiStatus.COMPLETED)))
+        // The December one is reminded of although November's is still open.
+        val due = Overview.build(accounts, cards, listOf(phone), emptyList(), emptyList(), LocalDate.parse("2026-12-05"), zone).due
+        val shown = ReminderDays.toShow(due, LocalDate.parse("2026-12-04"), LocalDate.parse("2026-12-05"))
+        assertEquals(listOf("2026-12-05"), shown.map { it.date.toString() })
+    }
+
+    // issue: EM-010
+    @Test fun cashFollowsTheDefaultCurrencyUntilItHasAnOpeningBalance() {
+        val cash = DefaultAccount.create(1)
+        assertEquals("EUR", DefaultAccount.shown(cash, "EUR").currency)
+        assertEquals("INR", DefaultAccount.shown(cash, "INR").currency)
+        assertEquals("a rupee balance never turns into euros", cash.copy(openingBalanceMinor = 500), DefaultAccount.shown(cash.copy(openingBalanceMinor = 500), "EUR"))
+        assertEquals("a picked one stays", "USD", DefaultAccount.shown(cash.copy(currency = "USD"), "EUR").currency)
+        assertEquals("INR", DefaultAccount.shown(accounts[0], "EUR").currency)
+        // Euros spent from it are its balance; rupees from before stay rupees.
+        val view = Overview.build(listOf(DefaultAccount.shown(cash, "EUR")), emptyList(), emptyList(), listOf(AccountSum(cash.id, "EUR", -250), AccountSum(cash.id, "INR", -900)), emptyList(), today, zone)
+        assertEquals(listOf(Total("EUR", -250), Total("INR", -900)), view.accounts.single().balances)
     }
 }

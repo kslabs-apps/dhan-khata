@@ -13,12 +13,22 @@ data class CreditCard(
     val dueDay: Int,
     /** Owed when the card was added to the app (below zero: paid too much). It counts as billed from the start. */
     val openingOwedMinor: Long = 0,
+    /** The day the card was added: earlier bills than that day's have nothing of the opening balance. */
+    val addedOn: LocalDate = LocalDate.ofEpochDay(0),
 )
+
+/** What a bill still needs, and its day. */
+data class CardBill(val amountMinor: Long, val due: LocalDate)
 
 data class CardStatus(
     /** The last statement's day, today at the latest; that day's charges are on it. */
     val lastClose: LocalDate,
-    /** When that statement is to be paid. It is in the past when the date was missed. */
+    /**
+     * The open bills, the oldest first: the one before the last statement while it is not paid, with what
+     * was carried into it, and the last one. They add up to [billedUnpaidDueMinor].
+     */
+    val bills: List<CardBill>,
+    /** The day of the oldest open bill, else of the last statement. In the past when the day was missed. */
     val dueDate: LocalDate,
     /** What is still to be paid of all statements so far, unpaid older ones included. */
     val billedUnpaidDueMinor: Long,
@@ -40,6 +50,9 @@ object CreditCardCycleEngine {
     /** [entries] may hold any transactions: only this card's in its own currency count. */
     fun status(card: CreditCard, entries: Iterable<LedgerEntry>, today: LocalDate): CardStatus {
         val close = lastClose(card.statementDay, today)
+        // This bill can be due on the next bill's day or the day before it, so it has to stay after that day.
+        val closeBefore = lastClose(card.statementDay, close.minusDays(1))
+        var chargedBefore = if (card.addedOn.isBefore(close)) card.openingOwedMinor else 0
         var chargedToClose = card.openingOwedMinor
         var charged = card.openingOwedMinor
         var paid = 0L
@@ -48,6 +61,7 @@ object CreditCardCycleEngine {
             if (e.accountId == card.accountId && e.txType in CHARGES) {
                 charged = Math.addExact(charged, e.amountMinor)
                 if (e.epochDay <= close.toEpochDay()) chargedToClose = Math.addExact(chargedToClose, e.amountMinor)
+                if (e.epochDay <= closeBefore.toEpochDay()) chargedBefore = Math.addExact(chargedBefore, e.amountMinor)
             }
             val credit = (e.accountId == card.accountId && e.txType == TxType.CARD_REFUND) ||
                 (e.targetAccountId == card.accountId && e.txType == TxType.CARD_BILL)
@@ -55,9 +69,16 @@ object CreditCardCycleEngine {
         }
         val due = maxOf(0, chargedToClose - paid)
         val outstanding = maxOf(0, charged - paid)
+        val dueBefore = (chargedBefore - paid).coerceIn(0, due)
+        val lastDue = dueDate(close, card.statementDay, card.dueDay)
+        val bills = listOf(CardBill(dueBefore, dueDate(closeBefore, card.statementDay, card.dueDay)), CardBill(due - dueBefore, lastDue))
+            .filter { it.amountMinor > 0 }
+            // In a short month two bills can have the same day.
+            .groupBy { it.due }.map { (day, parts) -> CardBill(parts.sumOf { it.amountMinor }, day) }
         return CardStatus(
             lastClose = close,
-            dueDate = dueDate(close, card.statementDay, card.dueDay),
+            bills = bills,
+            dueDate = bills.firstOrNull()?.due ?: lastDue,
             billedUnpaidDueMinor = due,
             totalOutstandingMinor = outstanding,
             unbilledMinor = maxOf(0, outstanding - due),

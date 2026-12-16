@@ -11,7 +11,7 @@ Off until the user turns them on, in Settings or from "To pay soon" on Home. Onl
 
 ## What and when
 
-- A card whose bills are not fully paid, on its due date, and the next instalment of a running EMI.
+- Each open bill of a card on its own due date, the one before the last bill too, and of each running EMI every instalment that is not recorded as paid and the next one.
 - 3 days before, on the day, and once the day after if it is still not recorded as paid, at about 9 in the morning. A day on which the phone was off is caught up with one notification (`ReminderDays`).
 - One notification for everything that is due. A tap opens the app.
 - None for loans to and from people: they have no due date ([Build plan v2](plan-v2.md) section 3).

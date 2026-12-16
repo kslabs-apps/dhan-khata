@@ -10,10 +10,11 @@ import com.ks.expense.ledger.CardStatus
 import com.ks.expense.ledger.CreditCard
 import com.ks.expense.ledger.CreditCardCycleEngine
 import com.ks.expense.ledger.EmiSchedule
-import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.LedgerEntry
 import com.ks.expense.reports.Total
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
 /** An account or a person with its balances: the account's own currency first, others only when not zero. */
 data class AccountView(val account: AccountEntity, val balances: List<Total>) {
@@ -31,7 +32,7 @@ data class EmiView(val plan: EmiPlanEntity, val sourceName: String, val unpaid: 
 
 enum class DueKind { CARD, EMI }
 
-/** Something to pay on [date]: what a card's bills still need, or the next instalment as the person typed it. */
+/** Something to pay on [date]: what a card's bill still needs, or an instalment as the person typed it. */
 data class DueItem(val kind: DueKind, val id: String, val name: String, val amountMinor: Long, val currency: String, val date: LocalDate)
 
 /** Everything the People, Accounts and EMIs screens show, worked out from the database's rows. */
@@ -40,7 +41,7 @@ data class Overview(
     val cards: List<CardView>,
     val people: List<AccountView>,
     val emis: List<EmiView>,
-    /** Every open bill and the next instalment of every running EMI, the earliest first. */
+    /** Every open bill, every instalment that is not paid and the next one of every running EMI, the earliest first. */
     val due: List<DueItem>,
 ) {
     /** What is in the open bank and cash accounts, per currency. */
@@ -73,6 +74,7 @@ data class Overview(
             sums: List<AccountSum>,
             cardEntries: List<LedgerEntry>,
             today: LocalDate,
+            zone: ZoneId = ZoneId.systemDefault(),
         ): Overview {
             val openings = accounts.associate { BalanceKey(it.id, it.currency) to it.openingBalanceMinor }.toMutableMap()
             sums.forEach { openings.merge(BalanceKey(it.accountId, it.currency), it.amountMinor, Math::addExact) }
@@ -92,6 +94,7 @@ data class Overview(
                     statementDay = meta.statementDay,
                     dueDay = meta.dueDay,
                     openingOwedMinor = Math.negateExact(v.account.openingBalanceMinor),
+                    addedOn = Instant.ofEpochMilli(v.account.createdAtEpochMs).atZone(zone).toLocalDate(),
                 )
                 CardView(
                     v.account,
@@ -102,10 +105,11 @@ data class Overview(
             }
             val names = accounts.associate { it.id to it.name }
             val emis = plans.map { EmiView(it, names[it.sourceAccountId].orEmpty(), EmiSchedule.unpaidUpTo(it.progress, today)) }
-            val due = cardViews.filter { it.status.billedUnpaidDueMinor > 0 }
-                .map { DueItem(DueKind.CARD, it.account.id, it.account.name, it.status.billedUnpaidDueMinor, it.account.currency, it.status.dueDate) } +
-                emis.filter { it.plan.status == EmiStatus.ACTIVE }
-                    .map { DueItem(DueKind.EMI, it.plan.id, it.plan.title, it.plan.emiAmountMinor, it.plan.currency, it.nextDue) }
+            val due = cardViews.flatMap { c ->
+                c.status.bills.map { DueItem(DueKind.CARD, c.account.id, c.account.name, it.amountMinor, c.account.currency, it.due) }
+            } + emis.flatMap { e ->
+                EmiSchedule.openDays(e.plan.progress, today).map { DueItem(DueKind.EMI, e.plan.id, e.plan.title, e.plan.emiAmountMinor, e.plan.currency, it) }
+            }
             return Overview(
                 accounts = views.filter { it.account.type == AccountType.BANK_UPI || it.account.type == AccountType.CASH },
                 cards = cardViews,

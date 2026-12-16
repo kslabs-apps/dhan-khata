@@ -28,7 +28,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.ks.expense.data.ExpenseStore
 import com.ks.expense.lock.LockScreen
-import com.ks.expense.recurring.ImportDialog
+import com.ks.expense.recurring.SharedSubscriptions
 import com.ks.expense.recurring.SubscriptionCsv
 import com.ks.expense.reminders.Reminders
 import com.ks.expense.ui.KsTheme
@@ -114,24 +114,20 @@ class MainActivity : AppCompatActivity() {
             onRecurringShown = { recurringAdded = 0 },
         )
         pendingImport?.let { result ->
-            val categories by remember { store.dao.categories() }.collectAsState(initial = emptyList())
-            val rules by remember { store.dao.recurringRules() }.collectAsState(initial = emptyList())
-            if (categories.isNotEmpty()) {
-                ImportDialog(
-                    result = result,
-                    existing = rules,
-                    categories = categories,
-                    onImport = { rows, categoryId ->
-                        pendingImport = null
-                        lifecycleScope.launch {
-                            val zone = ZoneId.systemDefault()
-                            store.importSubscriptions(rows, categoryId, LocalDate.now(zone))
-                            applyDue()
+            SharedSubscriptions(
+                result = result,
+                rules = store.dao.recurringRules(),
+                categories = store.dao.categories(),
+                onImport = { rows, categoryId ->
+                    store.write { store.importSubscriptions(rows, categoryId, LocalDate.now()) }.also {
+                        if (it) {
+                            pendingImport = null
+                            lifecycleScope.launch { applyDue() }
                         }
-                    },
-                    onDismiss = { pendingImport = null },
-                )
-            }
+                    }
+                },
+                onDismiss = { pendingImport = null },
+            )
         }
     }
 
@@ -166,7 +162,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Adds the recurring expenses that are due, when the app opens or comes back. No background work. */
     private suspend fun applyDue() {
-        val added = app.openStore()?.ledger?.applyDueRules() ?: 0
+        val store = app.openStore() ?: return
+        var added = 0
+        // When the phone's storage is full nothing is added, and the next time the app opens it tries again.
+        store.write { added = store.ledger.applyDueRules() }
         if (added > 0) recurringAdded += added
     }
 

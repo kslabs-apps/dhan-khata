@@ -90,7 +90,7 @@ fun EntryForm(
     categories: List<Category>,
     defaultCurrency: String,
     /** The entry, and how often it repeats (only a new expense; null: it does not). */
-    onSave: (TransactionEntity, Cycle?) -> Unit,
+    onSave: suspend (TransactionEntity, Cycle?) -> Boolean,
     onDelete: (() -> Unit)? = null,
 ) {
     val zone = ZoneId.systemDefault()
@@ -101,6 +101,8 @@ fun EntryForm(
     var amountText by rememberSaveable(key) {
         mutableStateOf((existing?.amountMinor ?: start.amountMinor)?.let { Money.toInput(it, given ?: defaultCurrency) } ?: "")
     }
+    // One id for the whole form, so that saving again never adds it twice.
+    val newId = rememberSaveable(key) { TransactionRepository.newId() }
     var categoryId by rememberSaveable(key) { mutableStateOf(existing?.categoryId) }
     var note by rememberSaveable(key) { mutableStateOf(existing?.note.orEmpty()) }
     var dateText by rememberSaveable(key) {
@@ -122,7 +124,8 @@ fun EntryForm(
         mutableStateOf(HashMap(slots.associate { it.first.name to it.second }))
     }
     val (slot, targetSlot) = type.slots()
-    val kept = listOfNotNull(existing?.accountId, existing?.targetAccountId)
+    // A closed account stays the one it is about: paying a closed card's bill never goes to another card.
+    val kept = listOfNotNull(existing?.accountId, existing?.targetAccountId, start.accountId)
     fun offered(types: Set<AccountType>, not: String? = null) = accounts.filter { it.type in types && (!it.isArchived || it.id in kept) && it.id != not }
     fun pick(slot: Slot, from: List<AccountEntity>) =
         from.firstOrNull { it.id == chosen[slot.name] }
@@ -149,10 +152,9 @@ fun EntryForm(
         canSave = ready,
         onSave = {
             val now = System.currentTimeMillis()
-            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             onSave(
                 TransactionEntity(
-                    id = existing?.id ?: TransactionRepository.newId(),
+                    id = existing?.id ?: newId,
                     txType = type,
                     amountMinor = amount!!,
                     currency = currency,
@@ -170,7 +172,7 @@ fun EntryForm(
                     createdAtEpochMs = existing?.createdAtEpochMs ?: now,
                 ),
                 repeatName?.takeIf { canRepeat }?.let(Cycle::valueOf),
-            )
+            ).also { if (it) haptics.performHapticFeedback(HapticFeedbackType.Confirm) }
         },
     ) {
         if (existing == null && start.types.size > 1) {

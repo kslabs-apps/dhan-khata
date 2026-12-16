@@ -12,6 +12,7 @@ import com.ks.expense.ledger.EmiSchedule
 import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.LedgerEntry
 import com.ks.expense.ledger.TxType
+import com.ks.expense.transactions.Money
 import java.time.LocalDate
 
 /** Where money is (specs/plan-v2.md). Its balance is never stored: it is always summed from the transactions. */
@@ -36,6 +37,10 @@ object DefaultAccount {
 
     fun create(now: Long = System.currentTimeMillis()) =
         AccountEntity(id = ID, name = NAME, type = AccountType.CASH, createdAtEpochMs = now)
+
+    /** [account] as the screens show it: this one, with no opening balance and no currency of its own yet, in [defaultCurrency]. */
+    fun shown(account: AccountEntity, defaultCurrency: String): AccountEntity =
+        if (account.id == ID && account.openingBalanceMinor == 0L && account.currency == Money.DEFAULT_CURRENCY) account.copy(currency = defaultCurrency) else account
 
     /** Into a database that is being made or migrated, before Room can use it. */
     fun insert(db: SupportSQLiteDatabase) = create().let {

@@ -27,8 +27,8 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
     /** Deletes a transaction; false when it is an EMI payment with later ones after it ([ExpenseDao.deleteEntry]). */
     suspend fun delete(id: String): Boolean = dao.deleteEntry(id)
 
-    /** Saves a transaction of any type, new or changed. Throws when its accounts or amount do not fit its type. */
-    suspend fun save(entry: TransactionEntity) {
+    /** Saves a transaction of any type, new or changed, and [rule] with it. Throws when its accounts or amount do not fit its type. */
+    suspend fun save(entry: TransactionEntity, rule: RecurringRule? = null) {
         val account = requireNotNull(dao.account(entry.accountId)) { "no such account" }
         val target = entry.targetAccountId?.let { requireNotNull(dao.account(it)) { "no such target account" } }
         require(Ledger.allowed(entry.txType, account.type, target?.type) && entry.accountId != entry.targetAccountId) {
@@ -36,7 +36,7 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
         }
         require(Ledger.validAmount(entry.amountMinor)) { "not an amount" }
         require(entry.categoryId != null || entry.txType != TxType.EXPENSE) { "an expense has a category" }
-        dao.saveTransaction(derived(entry, zone()))
+        dao.saveTransaction(derived(entry, zone()), rule)
     }
 
     /** Records the next instalment of [planId] as paid, with the amount the person typed. */

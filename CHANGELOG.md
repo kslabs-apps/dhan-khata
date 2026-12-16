@@ -12,4 +12,7 @@
 - **App lock** with a PIN, a pattern, a fingerprint or a face, if you turn it on.
 - Your data is encrypted on the phone, and a backup is a file encrypted with your own password. Backups of earlier versions can still be restored.
 - The CSV export has every entry, with its kind and accounts in three new columns at the end.
+- An amount with a comma in the wrong place, like 99,50, is refused instead of being read as 9,950.
+- A recurring expense that was paused goes on from today, without adding what it skipped, and changing one never adds an expense twice.
+- When the phone's storage is full, a form stays open with what you typed and says that it was not saved.
 - The app is now called Dhan Khata. Everything from version 0.5 stays: your expenses are under "Cash".
