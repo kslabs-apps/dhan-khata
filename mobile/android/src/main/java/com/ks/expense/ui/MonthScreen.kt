@@ -56,7 +56,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import com.ks.expense.R
 import com.ks.expense.data.Category
 import com.ks.expense.data.Expense
@@ -106,7 +105,7 @@ fun MonthScreen(
     var budgetTarget by rememberSaveable { mutableStateOf<Long?>(null) }
 
     var adding by rememberSaveable { mutableStateOf(false) }
-    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     // The launcher shortcut opens the add sheet straight away.
     LaunchedEffect(openAdd) {
@@ -204,13 +203,13 @@ fun MonthScreen(
             defaultCurrency = defaultCurrency,
             onSave = { expense, repeat ->
                 scope.launch {
-                    if (expense.id == 0L) store.addExpense(expense, repeat, zone) else store.dao.update(expense)
+                    if (expense.id.isEmpty()) store.addExpense(expense, repeat, zone) else store.ledger.updateExpense(expense)
                 }
                 adding = false
                 editingId = null
             },
             onDelete = { expense ->
-                scope.launch { store.dao.delete(expense) }
+                scope.launch { store.ledger.delete(expense.id) }
                 editingId = null
             },
             onDismiss = {
@@ -292,17 +291,17 @@ private fun TotalCard(totals: List<Total>, count: Int, budget: Budget?, defaultC
 }
 
 /** One category's line on the month screen: spent this month, and its budget if it has one. */
-internal data class BarRow(val category: Category, val currency: String, val spentMinor: Long, val share: Float, val budget: Budget?)
+internal data class BarRow(val category: Category, val currency: String, val spentMinor: Long, val percent: Int, val share: Float, val budget: Budget?)
 
 /** Categories with spending, then budgeted categories with none yet this month. */
 internal fun barRows(totals: List<CategoryTotal>, budgets: Map<Long, Budget>, categories: Map<Long, Category>): List<BarRow> {
     val spent = totals.mapNotNull { t ->
-        categories[t.categoryId]?.let { BarRow(it, t.currency, t.amountMinor, t.share, budgets[t.categoryId]?.takeIf { b -> b.currency == t.currency }) }
+        categories[t.categoryId]?.let { BarRow(it, t.currency, t.amountMinor, t.percent, t.share, budgets[t.categoryId]?.takeIf { b -> b.currency == t.currency }) }
     }
     val shown = spent.map { it.category.id to it.currency }.toSet()
     val unspent = budgets.values
         .filter { (it.categoryId!! to it.currency) !in shown }
-        .mapNotNull { b -> categories[b.categoryId]?.let { BarRow(it, b.currency, 0, 0f, b) } }
+        .mapNotNull { b -> categories[b.categoryId]?.let { BarRow(it, b.currency, 0, 0, 0f, b) } }
         .sortedBy { it.category.sort }
     return spent + unspent
 }
@@ -316,7 +315,7 @@ private fun CategoryBar(row: BarRow, onClick: () -> Unit) {
         stringResource(R.string.month_category_budget, label, amount, money(row.budget.amountMinor, row.currency), status.percent.toString()) +
             if (status.level == BudgetLevel.OK) "" else ", " + budgetLeftText(status, row.currency)
     } else {
-        stringResource(R.string.month_category_share, label, amount, (row.share * 100).roundToInt().toString())
+        stringResource(R.string.month_category_share, label, amount, row.percent.toString())
     }
     Column(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 6.dp)

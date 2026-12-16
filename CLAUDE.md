@@ -3,7 +3,7 @@
 <!-- Wrap builds with ../scripts/quiet-build.sh (16 GB RAM build lock) and keep tests XML/ARIA-first. -->
 <!-- ks-suite:managed:end -->
 
-# ks-expense-manager
+# Dhan Khata (`ks-expense-manager`)
 
 Minimalist, privacy-first personal finance and expense tracker.
 
@@ -14,7 +14,7 @@ Minimalist, privacy-first personal finance and expense tracker.
 - Link between specs with relative markdown links (`[Dependencies](dependencies.md)`), so they also work on GitHub.
 
 ## Stack
-- Kotlin, Jetpack Compose (Material 3), Room, SharedPreferences for the one setting (no DataStore, no chart library)
+- Kotlin, Jetpack Compose (Material 3), Room on SQLCipher, SharedPreferences for the one setting (no DataStore, no chart library)
 - Package: `com.ks.expense`. Features: `transactions/`, `budgets/`, `reports/`
 - minSdk 26 · targetSdk latest stable
 
@@ -23,8 +23,9 @@ Minimalist, privacy-first personal finance and expense tracker.
 - **Money is never floating point.** Store amounts as `Long` in minor units (paise or cents) plus an ISO-4217 currency code. Format them with `NumberFormat.getCurrencyInstance`. Never use `Double` or `Float` for money.
 - **Dates.** Store `Instant` (UTC epoch millis). Group by month and day in the user's `ZoneId` at query time.
 - **Schema changes** need a Room `Migration` plus an exported schema in `mobile/android/schemas/`. Data loss on upgrade is a release blocker.
+- **Encrypted at rest.** The database is SQLCipher's, its key is sealed by the Android Keystore ([Encryption](specs/encryption.md)). Nothing may write expenses to a plain file on its own, and nothing may delete a database it cannot open.
 - **Minimalism.** Adding an expense takes three taps or fewer from launch. Avoid new screens or settings when an existing one can absorb the feature.
-- Files go through the Storage Access Framework only. Set `android:allowBackup="false"`. The backup is a JSON file the user saves and restores ([Build plan](specs/plan.md#storage)); the CSV export is for spreadsheets.
+- Files go through the Storage Access Framework only. Set `android:allowBackup="false"`. The backup is an encrypted `.ksbackup` file with a password of its own ([Backup file](specs/backup.md)); older JSON backups must stay restorable; the CSV export is for spreadsheets.
 - **Optional import from `ks-tv-launcher` subscriptions:** a user-started CSV/JSON share intent, which creates recurring expenses. There is no background link between the apps.
 
 ## Commands
@@ -36,7 +37,7 @@ Minimalist, privacy-first personal finance and expense tracker.
 ./gradlew lintDebug
 ./gradlew check                         # unit tests, language files, no-INTERNET check
 ```
-- Gradle tasks run from the root apply to the one module, `:mobile:android`. The debug build is `com.ks.expense.debug`.
+- Gradle tasks run from the root apply to the one module, `:mobile:android`. The debug build is `com.ks.expense.debug` (`Dhan Khata DEV`), and `-PksVariant=dev` release is `com.ks.expense.dev` (`Dhan Khata DEV`).
 - **Build, test, release, no waiting** (owner's suite rule): every feature or fix is built, tested on the emulator and in the release rehearsal, pushed to `dev` and released with the next `android-v` tag, without asking before the tag. A feature raises MINOR, a fix raises PATCH. Never commit or release while a test fails. The owner's real-phone checks come later and never block a release; what they find goes into the next version. Before each release, move the `ks-utility` pin to its newest tag in its own commit and test it.
 - Releases: tag `android-vX.Y.Z` (annotated, on `main`; the suite's platform tags, used by one-platform apps too). v0.1.0 and v0.1.1 (the bridge release) have plain tags; no plain tag after that. Rehearse with Actions › Release › Run workflow (`platform: android`).
 - Interface text is in `mobile/android/src/main/lang/{en,hi}.json`; `lang.mjs android` turns it into resources under `build/` before every build.

@@ -28,7 +28,7 @@ class RecurringTest {
     private val zone = ZoneId.of("Asia/Kolkata")
 
     @Test fun dueRulesAddExpensesOnceAndMoveOn() = runBlocking {
-        val db = ExpenseDatabase.build(context, name = null)
+        val db = ExpenseDatabase.inMemory(context)
         try {
             val dao = db.dao()
             val bills = dao.allCategories().first { it.builtinKey == "bills" }.id

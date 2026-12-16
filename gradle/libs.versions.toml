@@ -8,6 +8,7 @@ activity = "1.13.0"
 appcompat = "1.8.0"
 coreKtx = "1.19.1"
 room = "2.8.5"
+sqlcipher = "4.20.0"
 # Not a direct dependency: Room brings it. Raised from Room's 1.7.3 to the version room-testing
 # needs, because the test APK must use the same version as the app.
 kotlinxSerialization = "1.8.1"
@@ -33,11 +34,14 @@ compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+sqlcipher-android = { module = "net.zetetic:sqlcipher-android", version.ref = "sqlcipher" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinxSerialization" }
 room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 
 # First-party: the ks-utility submodule, included with includeBuild in settings.gradle.kts (no version).
 ks-utility = { module = "com.ks:utility" }
+ks-utility-applock = { module = "com.ks:utility-applock-android" }
+ks-file-engine-android = { module = "com.ks:file-engine-android" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxJunit" }

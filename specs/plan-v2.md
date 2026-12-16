@@ -1,14 +1,14 @@
 ---
 type: Plan
-title: KS Expense Manager v2 — Unified Ledger, Cards, EMIs, IOUs & Class A Security
+title: Dhan Khata v2 — Unified Ledger, Cards, EMIs, IOUs & Class A Security
 description: Complete v2 specification upgrading Room DB v3 to v4 (MIGRATION_3_4), preventing double-counting across Credit Cards/EMIs/IOUs, enforcing Class A SQLCipher encryption, extracting ks-vault AppLockGuard into ks-utility, and preserving zero-network MIT compliance.
 tags: [plan, expense-manager, room, sqlcipher, applock, ks-utility, credit-card, emi, iou]
 status: approved-spec
 ---
 
-# Specification: `ks-expense-manager` (v2)
+# Specification: Dhan Khata (`ks-expense-manager`, v2)
 
-- **Repository:** `kslabs-apps/dhan-book` (shared AppLock module in `kslabs-apps/ks-utility`, extracted from `ks-vault`)
+- **Repository:** `kslabs-apps/dhan-khata` (shared AppLock module in `kslabs-apps/ks-utility`, extracted from `ks-vault`)
 - **Platform:** Android Phone (`minSdk = 26`, `compileSdk = 37`, `targetSdk = 37`), `applicationId = "com.ks.expense"` (`com.ks.expense.debug` / `.dev` for non-PROD)
 - **Privacy & License:** MIT License; 100% offline-first; **zero `INTERNET` permission** enforced by Gradle `CheckNoInternet` on merged manifests; `android:allowBackup="false"`; zero ads, analytics, or crash-reporting SDKs.
 - **Localization & Currency:** Generated exclusively from `mobile/android/src/main/lang/en.json` and `mobile/android/src/main/lang/hi.json` via `ks-utility`'s `lang.mjs` (Latin digits via `Intl` / `Locale`); default currency `"INR"` (`₹`), multi-currency preserved (`amount_minor: Long`, `currency: String`).
@@ -159,11 +159,14 @@ data class TransactionEntity(
 3. **Safe-to-Spend (`SafeToSpendCalculator`):**
    - `sum(BANK_UPI + CASH current balances) - sum(billedCardDues) - sum(active EMIs due within 30 days on non-card/unbilled cycles)` (grouped per currency, defaulting to INR).
 
+**As built (2026-12-16, `ledger/`):** whole minor units and exact fractions only, never `Double`. Utilization is kept in basis points (hundredths of a percent). An instalment is rounded up to the next minor unit, also with interest, so that `n` instalments always cover the loan; a month's interest is rounded to the nearest minor unit. A day that a month does not have is its last day. `TRANSFER` is between bank and cash accounts; nothing is converted between currencies. Not built, because the rule needs a decision first: Safe-to-Spend (what "unbilled cycles" covers), how a card's opening balance counts in its bill, the last instalment's exact amount, and foreclosure.
+
 ---
 
 ## 4. Class A Encryption, Backups & Shared `ks-utility` Lock (`com.ks.utility.applock`)
 
 - **Database Encryption & Migration:** Wrap random 256-bit SQLCipher key via `ks-utility` `AndroidKeystoreKeyWrapper`. On v3 -> v4 upgrade: export verified pre-migration snapshot first -> attach encrypted DB -> copy/verify row counts -> securely delete temporary plaintext DB (`expenses.db` WAL/SHM).
+- **As built (2026-12-16):** [Encryption on the phone](encryption.md).
 - **Portable Encrypted `.ksbackup` & CSV:** Encrypted backups use `ks-utility` `ChunkedAesGcm` + password KDF (cross-device restore without device Keystore) matching `.ksbackup` (`manifest.json`, encrypted DB, `settings.json`, `checksums.sha256`). Keep CSV export via Storage Access Framework.
 - **Shared Lock Module (`ks-utility/kotlin/utility-applock-android` -> `com.ks:utility-applock-android`, package `com.ks.utility.applock`):**
   - Extract and consolidate `ks-vault`'s audited `LockScreens`, `AccessiblePatternPad`, `NoLearningKeyboard`, `Lockout`, and `BiometricGate` so `ks-vault` and `ks-expense-manager` share one audited module (zero custom package prefixes).

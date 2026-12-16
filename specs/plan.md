@@ -1,7 +1,7 @@
 ---
 type: Plan
 title: Build plan
-description: What KS Expense Manager does, how it stores and formats money, the libraries it uses, and the staged roadmap from a minimal first version.
+description: What Dhan Khata does, how it stores and formats money, the libraries it uses, and the staged roadmap from a minimal first version.
 tags: [plan, roadmap, features, storage, money, languages, dependencies]
 status: approved
 ---
@@ -49,7 +49,7 @@ Three screens, no navigation library (one state value picks the screen):
 - **Room** database (`expenses.db`): tables `expense` (id, amount_minor, currency, category_id, note, occurred_at epoch millis, created_at), `category` (id, name key or custom name, icon, hidden, sort), and from later stages `budget` and `recurring_rule`. Months and days are grouped in the phone's `ZoneId` at query time. Schemas are exported to `mobile/android/schemas/`; every change has a `Migration` and a migration test ([Constraints](constraints.md)). Stage 2 and 3 tables are added by migrations, not created early.
 - **Settings**: the default currency is kept in Android's own SharedPreferences (stage 2); DataStore is not used. The starting categories are put in when the database is created, and AppCompat keeps the language choice.
 - `android:allowBackup="false"`, and no `INTERNET` permission.
-- **Backup file**: one JSON file, `ks-expense-backup-YYYY-MM-DD.json`, with a format version, written and read with Android's built-in `org.json` (no new library). Restore checks the whole file first and changes nothing if any part is wrong. The database is not encrypted; the phone's own lock and storage encryption protect it.
+- **Backup file** (up to 0.5.4; since version 2 an encrypted file, [Backup file](backup.md), and an encrypted database, [Encryption](encryption.md)): one JSON file, `ks-expense-backup-YYYY-MM-DD.json`, with a format version, written and read with Android's built-in `org.json` (no new library). Restore checks the whole file first and changes nothing if any part is wrong. The database is not encrypted; the phone's own lock and storage encryption protect it.
 - **CSV export**: `date,amount,currency,category,note` with the amount as a plain decimal (`123456.50`), UTF-8 with a byte-order mark so Excel reads Hindi text, RFC 4180 quoting. CSV is for spreadsheets; the JSON file is the backup. This changes the line in [Constraints](constraints.md) that says the CSV export is the backup (owner decision 3).
 
 ## Languages

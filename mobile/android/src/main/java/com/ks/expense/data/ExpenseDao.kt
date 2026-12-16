@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
 import kotlinx.coroutines.flow.Flow
@@ -15,21 +16,72 @@ import java.time.ZoneId
 
 @Dao
 abstract class ExpenseDao {
-    /** Expenses with [from] ≤ occurred_at < [to] (UTC millis), newest first. */
-    @Query("SELECT * FROM expense WHERE occurred_at >= :from AND occurred_at < :to ORDER BY occurred_at DESC, id DESC")
+    /** Expenses with [from] ≤ time < [to] (UTC millis), newest first. */
+    @Query("$EXPENSES AND occurred_at_ms >= :from AND occurred_at_ms < :to ORDER BY $NEWEST_FIRST")
     abstract fun between(from: Long, to: Long): Flow<List<Expense>>
 
-    @Query("SELECT * FROM expense ORDER BY occurred_at, id")
+    @Query("$EXPENSES ORDER BY occurred_at_ms, created_at_epoch_ms, id")
     abstract suspend fun allExpenses(): List<Expense>
 
+    @Query("SELECT * FROM transactions ORDER BY occurred_at_ms, created_at_epoch_ms, id")
+    abstract suspend fun allTransactions(): List<TransactionEntity>
+
+    // Writing goes through TransactionRepository, which works out the day, month and year.
     @Insert
-    abstract suspend fun insert(expense: Expense): Long
+    abstract suspend fun insertTransaction(entry: TransactionEntity)
 
-    @Update
-    abstract suspend fun update(expense: Expense)
+    @Upsert
+    abstract suspend fun saveTransaction(entry: TransactionEntity)
 
-    @Delete
-    abstract suspend fun delete(expense: Expense)
+    @Query(
+        """
+        UPDATE transactions SET amount_minor = :amountMinor, currency = :currency, category_id = :categoryId, note = :note,
+            occurred_at_ms = :occurredAtMs, epoch_day = :epochDay, year_month = :yearMonth, financial_year = :financialYear
+        WHERE id = :id AND tx_type = 'EXPENSE'
+        """,
+    )
+    abstract suspend fun updateExpense(
+        id: String,
+        amountMinor: Long,
+        currency: String,
+        categoryId: Long,
+        note: String,
+        occurredAtMs: Long,
+        epochDay: Long,
+        yearMonth: String,
+        financialYear: String,
+    )
+
+    @Query("DELETE FROM transactions WHERE id = :id")
+    abstract suspend fun deleteTransaction(id: String)
+
+    @Query("SELECT * FROM accounts ORDER BY created_at_epoch_ms, id")
+    abstract suspend fun allAccounts(): List<AccountEntity>
+
+    @Query("SELECT * FROM accounts WHERE id = :id")
+    abstract suspend fun account(id: String): AccountEntity?
+
+    @Upsert
+    abstract suspend fun saveAccount(account: AccountEntity)
+
+    @Query("SELECT * FROM credit_card_meta ORDER BY account_id")
+    abstract suspend fun allCards(): List<CreditCardMetaEntity>
+
+    @Query("SELECT * FROM emi_plans ORDER BY id")
+    abstract suspend fun allEmiPlans(): List<EmiPlanEntity>
+
+    /** What each account's transactions add up to, per currency, without its opening balance. */
+    @Query(
+        """
+        SELECT account_id, currency, SUM(amount) AS amount_minor FROM (
+            SELECT account_id, currency, CASE WHEN tx_type IN ('INCOME', 'CARD_REFUND') THEN amount_minor ELSE -amount_minor END AS amount
+            FROM transactions
+            UNION ALL
+            SELECT target_account_id, currency, amount_minor FROM transactions WHERE target_account_id IS NOT NULL
+        ) GROUP BY account_id, currency
+        """,
+    )
+    abstract suspend fun accountSums(): List<AccountSum>
 
     @Query("SELECT * FROM category ORDER BY sort, id")
     abstract fun categories(): Flow<List<Category>>
@@ -53,13 +105,12 @@ abstract class ExpenseDao {
      */
     @Query(
         """
-        SELECT * FROM expense
-        WHERE (:pattern IS NULL OR note LIKE :pattern ESCAPE '\'
+        $EXPENSES AND (:pattern IS NULL OR note LIKE :pattern ESCAPE '\'
                OR amount_minor = :amountMinor OR category_id IN (:nameCategories))
           AND (:anyCategory OR category_id IN (:categories))
-          AND (:from IS NULL OR occurred_at >= :from)
-          AND (:to IS NULL OR occurred_at < :to)
-        ORDER BY occurred_at DESC, id DESC
+          AND (:from IS NULL OR occurred_at_ms >= :from)
+          AND (:to IS NULL OR occurred_at_ms < :to)
+        ORDER BY $NEWEST_FIRST
         LIMIT :limit
         """,
     )
@@ -132,14 +183,18 @@ abstract class ExpenseDao {
             val cycle = Cycle.parse(rule.cycle) ?: continue
             val (dates, next) = Recurrence.due(LocalDate.ofEpochDay(rule.nextDue), cycle, rule.anchorDay, today)
             dates.forEach { date ->
-                insert(
-                    Expense(
-                        amountMinor = rule.amountMinor,
-                        currency = rule.currency,
-                        categoryId = rule.categoryId,
-                        note = rule.note,
-                        occurredAt = date.atTime(LocalTime.NOON).atZone(zone).toInstant().toEpochMilli(),
-                        createdAt = now,
+                insertTransaction(
+                    TransactionRepository.expenseEntry(
+                        Expense(
+                            id = TransactionRepository.newId(),
+                            amountMinor = rule.amountMinor,
+                            currency = rule.currency,
+                            categoryId = rule.categoryId,
+                            note = rule.note,
+                            occurredAt = date.atTime(LocalTime.NOON).atZone(zone).toInstant().toEpochMilli(),
+                            createdAt = now,
+                        ),
+                        zone,
                     ),
                 )
             }
@@ -159,10 +214,26 @@ abstract class ExpenseDao {
     protected abstract suspend fun insertCategories(categories: List<Category>)
 
     @Insert
-    protected abstract suspend fun insertExpenses(expenses: List<Expense>)
+    protected abstract suspend fun insertTransactions(entries: List<TransactionEntity>)
 
-    @Query("DELETE FROM expense")
-    protected abstract suspend fun deleteAllExpenses()
+    @Insert
+    protected abstract suspend fun insertAccounts(accounts: List<AccountEntity>)
+
+    @Insert
+    protected abstract suspend fun insertCards(cards: List<CreditCardMetaEntity>)
+
+    @Insert
+    protected abstract suspend fun insertEmiPlans(plans: List<EmiPlanEntity>)
+
+    @Query("DELETE FROM transactions")
+    protected abstract suspend fun deleteAllTransactions()
+
+    @Query("DELETE FROM emi_plans")
+    protected abstract suspend fun deleteAllEmiPlans()
+
+    /** Their cards go with them. */
+    @Query("DELETE FROM accounts")
+    protected abstract suspend fun deleteAllAccounts()
 
     @Query("DELETE FROM category")
     protected abstract suspend fun deleteAllCategories()
@@ -171,17 +242,31 @@ abstract class ExpenseDao {
     @Transaction
     open suspend fun replaceAll(
         categories: List<Category>,
-        expenses: List<Expense>,
+        transactions: List<TransactionEntity>,
         budgets: List<Budget> = emptyList(),
         rules: List<RecurringRule> = emptyList(),
+        accounts: List<AccountEntity> = listOf(DefaultAccount.create()),
+        cards: List<CreditCardMetaEntity> = emptyList(),
+        emiPlans: List<EmiPlanEntity> = emptyList(),
     ) {
         deleteAllRules()
         deleteAllBudgets()
-        deleteAllExpenses()
+        deleteAllTransactions()
+        deleteAllEmiPlans()
+        deleteAllAccounts()
         deleteAllCategories()
         insertCategories(categories)
-        insertExpenses(expenses)
+        insertAccounts(accounts)
+        insertCards(cards)
+        insertEmiPlans(emiPlans)
+        insertTransactions(transactions)
         insertBudgets(budgets)
         insertRules(rules)
+    }
+
+    private companion object {
+        const val EXPENSES = "SELECT id, amount_minor, currency, COALESCE(category_id, 0) AS category_id, COALESCE(note, '') AS note, " +
+            "occurred_at_ms, created_at_epoch_ms FROM transactions WHERE tx_type = 'EXPENSE'"
+        const val NEWEST_FIRST = "occurred_at_ms DESC, created_at_epoch_ms DESC, id DESC"
     }
 }

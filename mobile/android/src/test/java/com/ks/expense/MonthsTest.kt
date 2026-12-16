@@ -1,6 +1,7 @@
 package com.ks.expense
 
 import com.ks.expense.data.Expense
+import com.ks.expense.data.TransactionRepository
 import com.ks.expense.reports.Months
 import com.ks.expense.reports.Total
 import org.junit.Assert.assertEquals
@@ -16,7 +17,7 @@ class MonthsTest {
     private fun at(text: String, zone: ZoneId = ist) = ZonedDateTime.of(java.time.LocalDateTime.parse(text), zone).toInstant().toEpochMilli()
 
     private fun expense(id: Long, amount: Long, time: Long, category: Long = 1, currency: String = "INR") =
-        Expense(id, amount, currency, category, "", time, time)
+        Expense(TransactionRepository.oldExpenseId(id), amount, currency, category, "", time, time)
 
     @Test fun monthRangeIsInTheUsersZone() {
         val (from, to) = Months.range(YearMonth.of(2026, 11), ist)
@@ -58,6 +59,7 @@ class MonthsTest {
         assertEquals(4, summary.count)
         val inr = summary.categories.filter { it.currency == "INR" }
         assertEquals(listOf(1L, 2L), inr.map { it.categoryId })
+        assertEquals(listOf(80, 20), inr.map { it.percent })
         assertEquals(0.8f, inr[0].share, 0.0001f)
         assertEquals(0.2f, inr[1].share, 0.0001f)
         assertEquals("USD", summary.categories.last().currency)
@@ -68,7 +70,7 @@ class MonthsTest {
         val a = expense(1, 100, at("2026-11-05T09:00"))
         val b = expense(2, 100, at("2026-11-05T18:00"))
         val summary = Months.summarize(YearMonth.of(2026, 11), listOf(a, b), ist)
-        assertEquals(listOf(2L, 1L), summary.days.single().expenses.map { it.id })
+        assertEquals(listOf(2L, 1L).map(TransactionRepository::oldExpenseId), summary.days.single().expenses.map { it.id })
     }
 
     @Test fun daysAcrossMonthsNewestFirst() {

@@ -6,18 +6,32 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.ks.utility.file.crypto.android.AndroidKeystoreKeyWrapper
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import java.io.File
+import java.io.IOException
 
 /**
  * The app's database. Every schema change raises [version], exports the new schema to
  * `mobile/android/schemas/` and adds a [Migration] to [MIGRATIONS] with a migration test.
  */
-@Database(entities = [Expense::class, Category::class, Budget::class, RecurringRule::class], version = 3, exportSchema = true)
+@Database(
+    entities = [
+        Category::class,
+        Budget::class,
+        RecurringRule::class,
+        AccountEntity::class,
+        CreditCardMetaEntity::class,
+        EmiPlanEntity::class,
+        TransactionEntity::class,
+    ],
+    version = 4,
+    exportSchema = true,
+)
 abstract class ExpenseDatabase : RoomDatabase() {
     abstract fun dao(): ExpenseDao
 
     companion object {
-        const val NAME = "expenses.db"
-
         /** Version 2 (stage 2): monthly budgets. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -44,23 +58,53 @@ abstract class ExpenseDatabase : RoomDatabase() {
             }
         }
 
-        /** Migrations from each older version, in order. */
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        /** Version 4 (specs/plan-v2.md): accounts, cards, EMIs and the one table of transactions. */
+        val MIGRATION_3_4 = Migration3To4()
 
-        /** [name] null opens an in-memory database (tests). */
-        fun build(context: Context, name: String? = NAME): ExpenseDatabase {
-            val builder = if (name == null) {
-                Room.inMemoryDatabaseBuilder(context, ExpenseDatabase::class.java)
-            } else {
-                Room.databaseBuilder(context, ExpenseDatabase::class.java, name)
+        /** Migrations from each older version, in order. */
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+
+        /** A database in memory, for tests. */
+        fun inMemory(context: Context): ExpenseDatabase =
+            Room.inMemoryDatabaseBuilder(context, ExpenseDatabase::class.java).addCallback(StartingData).build()
+
+        /** The app's own files: the database, and its key where Android never backs it up. */
+        fun files(context: Context) = DatabaseFiles(
+            context.getDatabasePath("ledger.db").parentFile!!,
+            DatabaseKey(File(context.noBackupFilesDir, "ledger.key"), AndroidKeystoreKeyWrapper("ledger", "ledger.db".toByteArray())),
+        )
+
+        /**
+         * Opens the encrypted database: encrypts an older plain one first, migrates it, and only then
+         * removes the plain one. Slow the first time, so never on the main thread. Throws when it cannot
+         * be opened, and then no data was deleted.
+         */
+        fun open(context: Context, files: DatabaseFiles = files(context)): ExpenseDatabase {
+            val key = files.prepare()
+            System.loadLibrary("sqlcipher")
+            val database = Room.databaseBuilder(context, ExpenseDatabase::class.java, files.encrypted.path)
+                .openHelperFactory(SupportOpenHelperFactory(key))
+                .addMigrations(*MIGRATIONS)
+                .addCallback(StartingData)
+                .build()
+            try {
+                database.openHelper.writableDatabase
+            } catch (e: RuntimeException) {
+                database.close()
+                throw e
             }
-            return builder.addMigrations(*MIGRATIONS).addCallback(SeedCategories).build()
+            try {
+                files.removePlain()
+            } catch (_: IOException) {
+                // The next start tries again; the plain database is not read any more.
+            }
+            return database
         }
     }
 }
 
-/** Puts the starting categories into a new database. */
-object SeedCategories : RoomDatabase.Callback() {
+/** Puts the starting categories and the default account into a new database. */
+object StartingData : RoomDatabase.Callback() {
     override fun onCreate(db: SupportSQLiteDatabase) {
         DefaultCategories.list.forEachIndexed { index, (key, icon) ->
             db.execSQL(
@@ -68,5 +112,6 @@ object SeedCategories : RoomDatabase.Callback() {
                 arrayOf<Any>(key, icon, index),
             )
         }
+        DefaultAccount.insert(db)
     }
 }

@@ -3,6 +3,7 @@ package com.ks.expense
 import android.content.pm.PackageManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,9 +27,13 @@ class AppTest {
 
     private val res get() = compose.activity.resources
 
-    @Before fun emptyDatabase() = runBlocking {
-        val dao = (compose.activity.application as ExpenseApp).store.dao
-        dao.replaceAll(dao.allCategories(), emptyList())
+    @Before fun emptyDatabase() {
+        runBlocking {
+            val dao = (compose.activity.application as ExpenseApp).store.dao
+            dao.replaceAll(dao.allCategories(), emptyList())
+        }
+        // The month screen comes once the database is open.
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(res.getString(R.string.expense_add)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     /** Quick add: +, (type the amount), a category, Save. Three taps. */

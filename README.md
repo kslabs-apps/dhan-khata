@@ -1,4 +1,4 @@
-# KS Expense Manager
+# Dhan Khata
 
 > Part of the [KS Labs](https://github.com/kslabs-apps).
 

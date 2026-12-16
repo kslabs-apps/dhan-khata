@@ -79,7 +79,7 @@ fun ExpenseSheet(
     onDismiss: () -> Unit,
 ) {
     val zone = ZoneId.systemDefault()
-    val key = existing?.id ?: 0L
+    val key = existing?.id.orEmpty()
     var currency by rememberSaveable(key) { mutableStateOf(existing?.currency ?: defaultCurrency) }
     var pickingCurrency by rememberSaveable { mutableStateOf(false) }
     var repeat by rememberSaveable(key) { mutableStateOf<Cycle?>(null) }
@@ -126,7 +126,7 @@ fun ExpenseSheet(
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                         onSave(
                             Expense(
-                                id = existing?.id ?: 0,
+                                id = existing?.id.orEmpty(),
                                 amountMinor = amount!!,
                                 currency = currency,
                                 categoryId = categoryId!!,

@@ -1,18 +1,26 @@
 package com.ks.expense
 
 import com.ks.expense.backup.BackupData
+import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Budget
 import com.ks.expense.data.Category
+import com.ks.expense.data.CreditCardMetaEntity
+import com.ks.expense.data.DefaultAccount
+import com.ks.expense.data.EmiPlanEntity
 import com.ks.expense.data.Expense
 import com.ks.expense.data.RecurringRule
+import com.ks.expense.data.TransactionRepository
+import com.ks.expense.ledger.AccountType
+import com.ks.expense.ledger.TxType
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZoneOffset
 
 class BackupDataTest {
     private val food = Category(1, "food", null, "🍽️", false, 0)
     private val mine = Category(2, null, "Chai", "📦", true, 1)
-    private val lunch = Expense(1, 25_000, "INR", 1, "Lunch", 1_000, 1_000)
+    private val lunch = TransactionRepository.expenseEntry(Expense("e1", 25_000, "INR", 1, "Lunch", 1_000, 1_000), ZoneOffset.UTC)
 
     private val rent = RecurringRule(1, 1_500_000, "INR", 1, "Rent", "monthly", 5, 20_000, true, 1)
 
@@ -33,6 +41,12 @@ class BackupDataTest {
     @Test fun invalidData() {
         listOf(
             BackupData(listOf(food), listOf(lunch.copy(categoryId = 9))),
+            BackupData(listOf(food), listOf(lunch.copy(categoryId = null))),
+            BackupData(listOf(food), listOf(lunch.copy(id = " "))),
+            BackupData(listOf(food), listOf(lunch.copy(accountId = "nowhere"))),
+            BackupData(listOf(food), listOf(lunch.copy(targetAccountId = DefaultAccount.ID))),
+            BackupData(listOf(food), listOf(lunch.copy(countsTowardSpend = false))),
+            BackupData(listOf(food), listOf(lunch), accounts = emptyList()),
             BackupData(listOf(food, food), emptyList()),
             BackupData(listOf(food), listOf(lunch, lunch)),
             BackupData(listOf(food), listOf(lunch.copy(amountMinor = 0))),
@@ -49,6 +63,33 @@ class BackupDataTest {
             BackupData(listOf(food), emptyList(), listOf(Budget(1, 1, 100, "inr"))),
             BackupData(listOf(food), emptyList(), listOf(Budget(1, null, 100, "INR"), Budget(2, null, 200, "INR"))),
             BackupData(listOf(food), emptyList(), listOf(Budget(1, 1, 100, "INR"), Budget(1, null, 200, "INR"))),
+        ).forEach { assertFalse(it.toString(), it.isValid()) }
+    }
+
+    private val cash = DefaultAccount.create(1)
+    private val card = AccountEntity("card", "Card", AccountType.CREDIT_CARD, createdAtEpochMs = 1)
+    private val meta = CreditCardMetaEntity("card", 10_000_000, 15, 5)
+    private val emi = EmiPlanEntity("p", "Phone", "card", "INR", 1_200_000, 0, 100_000, 12, 2, 5, 20_000)
+    private val full = BackupData(listOf(food), listOf(lunch), accounts = listOf(cash, card), cards = listOf(meta), emiPlans = listOf(emi))
+
+    @Test fun accountsCardsAndEmis() {
+        val bill = lunch.copy(id = "b", txType = TxType.CARD_BILL, countsTowardSpend = false, categoryId = null, targetAccountId = "card")
+        assertTrue(full.copy(transactions = listOf(lunch, bill)).isValid())
+        listOf(
+            full.copy(accounts = listOf(card)),
+            full.copy(accounts = listOf(cash, card, card)),
+            full.copy(accounts = listOf(cash, card.copy(type = AccountType.BANK_UPI))),
+            full.copy(accounts = listOf(cash, card.copy(currency = "rupee"))),
+            full.copy(accounts = listOf(cash, card.copy(openingBalanceMinor = Long.MIN_VALUE))),
+            full.copy(cards = listOf(meta.copy(statementDay = 29))),
+            full.copy(cards = listOf(meta.copy(dueDay = 0))),
+            full.copy(cards = listOf(meta.copy(creditLimitMinor = -1))),
+            full.copy(emiPlans = listOf(emi.copy(sourceAccountId = DefaultAccount.ID))),
+            full.copy(emiPlans = listOf(emi.copy(paidMonths = 13))),
+            full.copy(emiPlans = listOf(emi.copy(totalMonths = 0, paidMonths = 0))),
+            full.copy(emiPlans = listOf(emi, emi)),
+            full.copy(transactions = listOf(bill.copy(targetAccountId = null))),
+            full.copy(transactions = listOf(bill.copy(accountId = "card"))),
         ).forEach { assertFalse(it.toString(), it.isValid()) }
     }
 }

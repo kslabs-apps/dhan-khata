@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -58,10 +59,18 @@ import androidx.core.net.toUri
 import androidx.core.os.LocaleListCompat
 import com.ks.expense.BuildConfig
 import com.ks.expense.R
+import com.ks.expense.backup.BackupBusyDialog
 import com.ks.expense.backup.BackupData
+import com.ks.expense.backup.BackupPasswordDialog
+import com.ks.expense.backup.BackupRead
+import com.ks.expense.backup.NewBackupPasswordDialog
 import com.ks.expense.data.Category
 import com.ks.expense.data.DefaultCategories
 import com.ks.expense.data.ExpenseStore
+import com.ks.expense.lock.AppLock
+import com.ks.expense.lock.LockPage
+import com.ks.expense.lock.LockSettings
+import com.ks.expense.lock.LockSettingsPage
 import com.ks.expense.transactions.Currencies
 import com.ks.expense.ui.CurrencyPicker
 import com.ks.expense.ui.appLocale
@@ -69,6 +78,7 @@ import com.ks.expense.recurring.RecurringDialog
 import com.ks.expense.recurring.ruleSummary
 import com.ks.expense.ui.categoryLabel
 import com.ks.expense.ui.money
+import com.ks.utility.applock.wipe
 import com.ks.utility.appupdate.AppUpdate
 import com.ks.utility.appupdate.GitHubRepo
 import kotlinx.coroutines.launch
@@ -76,7 +86,10 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
 
-private val REPO = GitHubRepo.parse("kslabs-apps/dhan-book")!!
+private val REPO = GitHubRepo.parse("kslabs-apps/dhan-khata")!!
+
+/** No type is registered for `.ksbackup`; with this one the file keeps the name it is given. */
+private const val BACKUP_TYPE = "application/octet-stream"
 
 /**
  * The releases list, newest first. Not `releases/latest`: Android releases have their own
@@ -87,7 +100,7 @@ private val RELEASES_PAGE = "https://github.com/${REPO.owner}/${REPO.name}/relea
 /** Settings: language, categories, your data (export, back up, restore) and app updates. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(store: ExpenseStore, onBack: () -> Unit) {
+fun SettingsScreen(store: ExpenseStore, lock: AppLock, onBack: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -100,6 +113,17 @@ fun SettingsScreen(store: ExpenseStore, onBack: () -> Unit) {
     var pickingCurrency by rememberSaveable { mutableStateOf(false) }
     val rules by remember { store.dao.recurringRules() }.collectAsState(initial = emptyList())
     var editingRule by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val list = rememberLazyListState()
+    var lockPage by remember { mutableStateOf<LockPage?>(null) }
+
+    lockPage?.let { page ->
+        LockSettingsPage(lock, page, onOpen = { lockPage = it }, onClose = { message ->
+            lockPage = null
+            if (message != null) scope.launch { snackbar.showSnackbar(message) }
+        })
+        return
+    }
 
     fun report(block: suspend () -> String) {
         scope.launch {
@@ -121,18 +145,56 @@ fun SettingsScreen(store: ExpenseStore, onBack: () -> Unit) {
             resources.getQuantityString(R.plurals.data_exported, count, count)
         }
     }
-    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri ?: return@rememberLauncherForActivityResult
+    var choosingPassword by remember { mutableStateOf(false) }
+    // Kept only until the file picker comes back; never saved state.
+    val newPassword = remember { mutableStateOf<CharArray?>(null) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var lockedFile by remember { mutableStateOf<ByteArray?>(null) }
+    var wrongPassword by remember { mutableStateOf(false) }
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_TYPE)) { uri ->
+        val password = newPassword.value
+        newPassword.value = null
+        if (uri == null) {
+            password?.wipe()
+            return@rememberLauncherForActivityResult
+        }
         report {
-            store.backup(uri)
-            resources.getString(R.string.data_backed_up)
+            // Without a password Android ended the app behind the file picker.
+            if (password == null) return@report resources.getString(R.string.data_backup_failed)
+            busy = resources.getString(R.string.backup_working)
+            try {
+                store.backup(uri, password)
+                resources.getString(R.string.data_backed_up)
+            } catch (_: IOException) {
+                resources.getString(R.string.data_backup_failed)
+            } finally {
+                busy = null
+            }
+        }
+    }
+    fun open(file: ByteArray, password: CharArray?) {
+        scope.launch {
+            busy = resources.getString(R.string.backup_checking)
+            val read = try {
+                store.readBackup(file, password)
+            } finally {
+                busy = null
+            }
+            lockedFile = file.takeIf { read == BackupRead.Locked || read == BackupRead.WrongPassword }
+            wrongPassword = read == BackupRead.WrongPassword
+            when (read) {
+                is BackupRead.Ready -> pendingRestore = read.data
+                BackupRead.Newer -> snackbar.showSnackbar(resources.getString(R.string.backup_newer))
+                BackupRead.Damaged -> snackbar.showSnackbar(resources.getString(R.string.data_bad_backup))
+                BackupRead.Locked, BackupRead.WrongPassword -> Unit
+            }
         }
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
-            val data = store.readBackup(uri)
-            if (data == null) snackbar.showSnackbar(resources.getString(R.string.data_bad_backup)) else pendingRestore = data
+            val file = store.readFile(uri)
+            if (file == null) snackbar.showSnackbar(resources.getString(R.string.data_bad_backup)) else open(file, null)
         }
     }
 
@@ -149,7 +211,7 @@ fun SettingsScreen(store: ExpenseStore, onBack: () -> Unit) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item { Section(stringResource(R.string.common_language)) }
             item { LanguageChoice() }
 
@@ -205,20 +267,26 @@ fun SettingsScreen(store: ExpenseStore, onBack: () -> Unit) {
                 )
             }
 
+            item { Section(stringResource(R.string.lock_section)) }
+            item { LockSettings(lock, onOpen = { lockPage = it }) }
+
             item { Section(stringResource(R.string.data_title)) }
             item {
                 DataAction(stringResource(R.string.data_export), stringResource(R.string.data_export_hint)) {
+                    lock.expectPicker()
                     exportLauncher.launch("ks-expenses-${LocalDate.now()}.csv")
                 }
             }
             item {
                 DataAction(stringResource(R.string.data_backup), stringResource(R.string.data_backup_hint)) {
-                    backupLauncher.launch("ks-expense-backup-${LocalDate.now()}.json")
+                    choosingPassword = true
                 }
             }
             item {
                 DataAction(stringResource(R.string.data_restore), null) {
-                    restoreLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    lock.expectPicker()
+                    // Every file: providers report the type of a .ksbackup file differently.
+                    restoreLauncher.launch(arrayOf("*/*"))
                 }
             }
 
@@ -302,6 +370,21 @@ fun SettingsScreen(store: ExpenseStore, onBack: () -> Unit) {
             },
         )
     }
+    if (choosingPassword) {
+        NewBackupPasswordDialog(
+            onDone = {
+                choosingPassword = false
+                newPassword.value = it
+                lock.expectPicker()
+                backupLauncher.launch("ks-expense-backup-${LocalDate.now()}.ksbackup")
+            },
+            onDismiss = { choosingPassword = false },
+        )
+    }
+    lockedFile?.takeIf { busy == null }?.let { file ->
+        BackupPasswordDialog(wrong = wrongPassword, onDone = { open(file, it) }, onDismiss = { lockedFile = null })
+    }
+    busy?.let { BackupBusyDialog(it) }
     pendingRestore?.let { data ->
         AlertDialog(
             onDismissRequest = { pendingRestore = null },
@@ -312,7 +395,7 @@ fun SettingsScreen(store: ExpenseStore, onBack: () -> Unit) {
                     pendingRestore = null
                     report {
                         store.restore(data)
-                        resources.getQuantityString(R.plurals.data_restored, data.expenses.size, data.expenses.size)
+                        resources.getQuantityString(R.plurals.data_restored, data.transactions.size, data.transactions.size)
                     }
                 }) { Text(stringResource(R.string.data_restore)) }
             },

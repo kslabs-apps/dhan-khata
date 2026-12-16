@@ -78,7 +78,7 @@ fun SearchScreen(store: ExpenseStore, onBack: () -> Unit) {
     var fromDay by rememberSaveable { mutableStateOf<String?>(null) }
     var toDay by rememberSaveable { mutableStateOf<String?>(null) }
     var pickingDates by rememberSaveable { mutableStateOf(false) }
-    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
 
@@ -266,11 +266,11 @@ fun SearchScreen(store: ExpenseStore, onBack: () -> Unit) {
             existing = editing,
             categories = categories,
             onSave = { expense, _ ->
-                scope.launch { store.dao.update(expense) }
+                scope.launch { store.ledger.updateExpense(expense) }
                 editingId = null
             },
             onDelete = { expense ->
-                scope.launch { store.dao.delete(expense) }
+                scope.launch { store.ledger.delete(expense.id) }
                 editingId = null
             },
             onDismiss = { editingId = null },
