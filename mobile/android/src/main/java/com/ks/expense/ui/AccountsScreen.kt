@@ -116,7 +116,7 @@ internal fun CardNumbers(card: CardView, today: LocalDate, all: Boolean = false)
     if (s.nextBillMinor >= 0) Line(stringResource(R.string.card_unbilled), money(s.nextBillMinor, currency))
     else Line(stringResource(R.string.card_credit_next), money(-s.nextBillMinor, currency))
     Line(stringResource(R.string.card_outstanding), money(s.balanceOwedMinor, currency))
-    if (all && s.billedUnpaidDueMinor > 0 && s.nextBillMinor < 0) Quiet(stringResource(R.string.card_credit_hint))
+    if (all && s.billedUnpaidDueMinor > 0 && s.refundNotOnLastBill) Quiet(stringResource(R.string.card_credit_hint))
     card.otherOwed.forEach { Line(stringResource(R.string.card_outstanding), money(it.amountMinor, it.currency)) }
     val used = s.utilizationBps ?: return
     // Whole percent for reading only; the bar alone uses a fraction.

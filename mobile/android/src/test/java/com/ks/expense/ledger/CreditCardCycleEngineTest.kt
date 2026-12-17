@@ -104,7 +104,7 @@ class CreditCardCycleEngineTest {
         assertEquals(listOf(1_000L to "2026-06-14", 100L to "2026-07-14"), bills("2026-06-15", *entries))
     }
 
-    /** A refund with the answer [yes] to "Is this purchase on your last bill?", as the form keeps it. */
+    /** A refund with the answer [yes] to "Is the refunded purchase on your last bill?", as the form keeps it. */
     private fun answered(amount: Long, on: String, yes: Boolean, statementDay: Int = 10) = refund(amount, on).let { r ->
         CreditCardCycleEngine.answers(statementDay, r.epochDay).let { r.copy(refundStatementDay = if (yes) it.onLastBill else it.onNextBill) }
     }
@@ -178,6 +178,25 @@ class CreditCardCycleEngineTest {
         // Not a refund, another currency.
         assertEquals(listOf(10_000L, 300L, 10_300L), tenth("2026-12-16", bought, buy(300, "2026-12-15").copy(refundStatementDay = yes.refundStatementDay)))
         assertEquals(listOf(10_000L, 0L, 10_000L), tenth("2026-12-16", bought, yes.copy(currency = "USD")))
+    }
+
+    /** The card's page explains it also when later purchases are larger than the refund, so that no credit is left. */
+    // issue: EM-015
+    @Test fun aRefundThatIsNotOnTheLastBillIsSaidSo() {
+        val yes = answered(4_000, "2026-12-15", yes = true)
+        val entries = listOf(buy(10_000, "2026-12-08"), yes, pay(6_000, "2026-12-16"), buy(5_000, "2026-12-16"))
+        fun status(statementDay: Int, e: List<LedgerEntry>, today: String = "2026-12-17") =
+            CreditCardCycleEngine.status(card.copy(statementDay = statementDay, dueDay = 29), e, day(today))
+        assertEquals(false, status(10, entries).refundNotOnLastBill)
+        // The bill date is corrected from the 10th to the 12th: the answer is dropped.
+        val corrected = status(12, entries)
+        assertEquals(listOf(4_000L, 1_000L, 5_000L), corrected.parts())
+        assertEquals(true, corrected.refundNotOnLastBill)
+        for (no in listOf(answered(4_000, "2026-12-15", yes = false), refund(4_000, "2026-12-15"))) {
+            assertEquals(true, status(10, entries - yes + no).refundNotOnLastBill)
+            assertEquals("on the next bill by its date", false, status(10, entries - yes + no, "2027-01-10").refundNotOnLastBill)
+        }
+        assertEquals(false, status(10, entries - yes).refundNotOnLastBill)
     }
 
     /** Asked only after the last bill and before the next; the two answers are always two days around the refund. */

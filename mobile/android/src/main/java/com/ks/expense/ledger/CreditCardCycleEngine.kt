@@ -42,6 +42,8 @@ data class CardStatus(
     val availableMinor: Long?,
     /** Share of the limit that is owed or held, in hundredths of a percent (10000 is all of it); null without a limit. */
     val utilizationBps: Long?,
+    /** Whether a refund dated after the last statement is not counted on it: answered No, or without a fitting answer. */
+    val refundNotOnLastBill: Boolean,
 ) {
     /**
      * What the next bill has so far: the charges since the last statement, less the refunds since then. Below
@@ -75,12 +77,14 @@ object CreditCardCycleEngine {
         var chargedToClose = card.openingOwedMinor
         var charged = card.openingOwedMinor
         var paid = 0L
+        var refundNotOnLastBill = false
         for (e in entries) {
             if (e.currency != card.currency) continue
             if (e.accountId == card.accountId && (e.txType in CHARGES || e.txType == TxType.CARD_REFUND)) {
                 val amount = if (e.txType == TxType.CARD_REFUND) Math.negateExact(e.amountMinor) else e.amountMinor
                 charged = Math.addExact(charged, amount)
                 val on = countsOn(e, card.statementDay)
+                if (e.txType == TxType.CARD_REFUND && on > close.toEpochDay()) refundNotOnLastBill = true
                 if (on <= close.toEpochDay()) chargedToClose = Math.addExact(chargedToClose, amount)
                 if (on <= closeBefore.toEpochDay()) chargedBefore = Math.addExact(chargedBefore, amount)
             }
@@ -109,6 +113,7 @@ object CreditCardCycleEngine {
                 BigInteger.valueOf(used).multiply(BigInteger.valueOf(10_000))
                     .divide(BigInteger.valueOf(card.creditLimitMinor)).longValueExact()
             },
+            refundNotOnLastBill = refundNotOnLastBill,
         )
     }
 
