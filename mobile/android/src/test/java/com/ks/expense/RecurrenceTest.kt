@@ -53,7 +53,7 @@ class RecurrenceTest {
     private fun rule(nextDue: String, active: Boolean = true) =
         RecurringRule(5, 64_900, "INR", 3, "Netflix", "monthly", 31, LocalDate.parse(nextDue).toEpochDay(), active, 1)
     private fun edit(active: Boolean, picked: String? = null, cycle: Cycle = Cycle.MONTHLY) =
-        RuleEdit(70_000, 4, "Netflix", cycle, picked?.let { LocalDate.parse(it).toEpochDay() }, active)
+        RuleEdit(70_000, 4, "Netflix", cycle, picked?.let { LocalDate.parse(it).toEpochDay() }, active, "card")
     private fun RecurringRule.due() = LocalDate.ofEpochDay(nextDue).toString()
 
     // issue: EM-002
@@ -91,4 +91,7 @@ class RecurrenceTest {
         // A later date than the one the rule moved on to is still the person's choice.
         assertEquals("2027-02-20", edit(active = true, picked = "2027-02-20").copy(pickedFrom = from).applyTo(added, today).due())
     }
+
+    @Test fun anEditTakesThePickedAccount() =
+        assertEquals("cash_default" to "card", rule("2026-12-31").run { accountId to edit(active = true).applyTo(this, LocalDate.parse("2026-12-17")).accountId })
 }

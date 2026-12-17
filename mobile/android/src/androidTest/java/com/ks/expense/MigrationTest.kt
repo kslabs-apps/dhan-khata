@@ -74,7 +74,8 @@ class MigrationTest {
         }
     }
 
-    private val kept = listOf("category", "budget", "recurring_rule").map { "SELECT * FROM $it ORDER BY id" }
+    private val kept = listOf("SELECT * FROM category ORDER BY id", "SELECT * FROM budget ORDER BY id") +
+        "SELECT id, amount_minor, currency, category_id, note, cycle, anchor_day, next_due, active, created_at FROM recurring_rule ORDER BY id"
     private val india = ZoneId.of("Asia/Kolkata")
 
     private fun SupportSQLiteDatabase.expense(id: Long, amount: Long, currency: String, category: Long, note: String, at: Long, created: Long) = execSQL(
@@ -106,6 +107,7 @@ class MigrationTest {
                     listOf(listOf<Any?>("cash_default", "Cash / Primary", "CASH", "INR", 0L, null, 0L)),
                     db.rows("SELECT id, name, type, currency, opening_balance_minor, contact_note, is_archived FROM accounts"),
                 )
+                assertEquals("paid from Cash, as before", emptyList<Any>(), db.rows("SELECT id FROM recurring_rule WHERE account_id IS NOT 'cash_default'"))
                 assertEquals(emptyList<Any>(), db.rows("SELECT name FROM sqlite_master WHERE name = 'expense'"))
                 check(expenses, db)
             }
@@ -139,8 +141,8 @@ class MigrationTest {
                 db.rows("SELECT epoch_day, year_month, financial_year FROM transactions ORDER BY id LIMIT 4"),
             )
             assertEquals(
-                listOf(listOf<Any?>("EXPENSE", "cash_default", null, null, 1L)),
-                db.rows("SELECT DISTINCT tx_type, account_id, target_account_id, emi_plan_id, counts_toward_spend FROM transactions"),
+                listOf(listOf<Any?>("EXPENSE", "cash_default", null, null, 1L, null)),
+                db.rows("SELECT DISTINCT tx_type, account_id, target_account_id, emi_plan_id, counts_toward_spend, refund_statement_day FROM transactions"),
             )
         },
     )

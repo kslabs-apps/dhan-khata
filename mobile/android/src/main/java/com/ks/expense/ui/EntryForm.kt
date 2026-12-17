@@ -2,6 +2,7 @@ package com.ks.expense.ui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.data.TransactionRepository
 import com.ks.expense.ledger.AccountType
+import com.ks.expense.ledger.CreditCardCycleEngine
 import com.ks.expense.ledger.TxType
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.cycleLabel
@@ -92,6 +94,10 @@ fun EntryForm(
     /** The entry, and how often it repeats (only a new expense; null: it does not). */
     onSave: suspend (TransactionEntity, Cycle?) -> Boolean,
     onDelete: (() -> Unit)? = null,
+    /** Accounts that running EMIs are paid from: an EMI is not repeated as an expense too. */
+    emiAccounts: Set<String> = emptySet(),
+    /** The bill date of every card, by account. */
+    billDays: Map<String, Int> = emptyMap(),
 ) {
     val zone = ZoneId.systemDefault()
     val key = existing?.id.orEmpty()
@@ -143,13 +149,24 @@ fun EntryForm(
     val amount = Money.parse(amountText, currency)
     val needsCategory = type == TxType.EXPENSE
     val ready = amount != null && account != null && (targetSlot == null || target != null) && (!needsCategory || categoryId != null)
-    val canRepeat = existing == null && type == TxType.EXPENSE && account?.id == DefaultAccount.ID
+    // A refund after the last bill: is its purchase on that bill? The answer is for one card and one bill, so it
+    // does not go along to another card or date, and there is none before the person chooses.
+    var answeredFor by rememberSaveable(key) { mutableStateOf(existing?.accountId) }
+    var answer by rememberSaveable(key) { mutableStateOf(existing?.refundStatementDay) }
+    val billDay = account?.takeIf { type == TxType.CARD_REFUND && it.currency == currency }?.let { billDays[it.id] }
+    val asksForBill = billDay != null && CreditCardCycleEngine.asksForBill(billDay, date, LocalDate.now(zone))
+    val answers = billDay?.let { CreditCardCycleEngine.answers(it, date.toEpochDay()) }
+    val fitting = answer?.takeIf { answers != null && answeredFor == account?.id && it in answers }
+    // Not asked any more for an older refund: what was said about it stays while it stays the same refund.
+    val sameDay = existing != null && Months.localDate(existing.occurredAtMs, zone) == date
+    val canRepeat = existing == null && type == TxType.EXPENSE && account?.isArchived == false
     val focus = remember { FocusRequester() }
     val haptics = LocalHapticFeedback.current
 
     Form(
         title = stringResource(if (existing != null) R.string.entry_edit else if (start.types.size == 1) type.label() else R.string.entry_add),
         canSave = ready,
+        missing = if (asksForBill && fitting == null) stringResource(R.string.refund_missing) else null,
         onSave = {
             val now = System.currentTimeMillis()
             onSave(
@@ -170,6 +187,7 @@ fun EntryForm(
                     financialYear = "",
                     note = note.trim(),
                     createdAtEpochMs = existing?.createdAtEpochMs ?: now,
+                    refundStatementDay = fitting?.takeIf { asksForBill || sameDay },
                 ),
                 repeatName?.takeIf { canRepeat }?.let(Cycle::valueOf),
             ).also { if (it) haptics.performHapticFeedback(HapticFeedbackType.Confirm) }
@@ -213,6 +231,25 @@ fun EntryForm(
                 )
             }
         }
+        if (asksForBill) {
+            Column(Modifier.testTag("refund-bill"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.refund_question), style = MaterialTheme.typography.labelLarge)
+                Chips {
+                    listOf(answers!!.onLastBill to R.string.refund_yes, answers.onNextBill to R.string.refund_no).forEach { (day, label) ->
+                        FilterChip(
+                            selected = fitting == day,
+                            onClick = {
+                                answer = day
+                                answeredFor = account.id
+                            },
+                            label = { Text(stringResource(label)) },
+                        )
+                    }
+                }
+                Quiet(stringResource(R.string.refund_hint, shortDate(LocalDate.ofEpochDay(answers!!.onLastBill))))
+            }
+        }
+        if (canRepeat && repeatName != null && account?.id in emiAccounts) Quiet(stringResource(R.string.recurring_emi_hint))
         TextLine(note, { note = it }, stringResource(R.string.expense_note), limit = 200)
         if (onDelete != null) TextButton(onClick = onDelete) { Text(stringResource(R.string.common_delete)) }
     }

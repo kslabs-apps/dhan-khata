@@ -15,6 +15,8 @@ import com.ks.expense.ledger.TxType
 import com.ks.expense.reports.Total
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import com.ks.expense.transactions.Money
 import org.junit.Test
 import java.time.LocalDate
 
@@ -115,5 +117,45 @@ class OverviewTest {
         // Euros spent from it are its balance; rupees from before stay rupees.
         val view = Overview.build(listOf(DefaultAccount.shown(cash, "EUR")), emptyList(), emptyList(), listOf(AccountSum(cash.id, "EUR", -250), AccountSum(cash.id, "INR", -900)), emptyList(), today, zone)
         assertEquals(listOf(Total("EUR", -250), Total("INR", -900)), view.accounts.single().balances)
+    }
+
+    /** The smaller of the loan and the instalments still to come: never too low, and exact without interest. */
+    @Test fun whatAnEmiHoldsOfTheLimit() {
+        val loan = phone.copy(emiAmountMinor = 9_000, totalMonths = 12, paidMonths = 0, principalMinor = 100_000)
+        assertEquals("at the start the loan", 100_000L, loan.limitHeldMinor)
+        assertEquals("later the instalments", 63_000L, loan.copy(paidMonths = 5).limitHeldMinor)
+        assertEquals("without the loan typed", 108_000L, loan.copy(principalMinor = 0).limitHeldMinor)
+        assertEquals(0L, loan.copy(paidMonths = 12, status = EmiStatus.COMPLETED).limitHeldMinor)
+        assertEquals(0L, loan.copy(status = EmiStatus.FORECLOSED).limitHeldMinor)
+        assertEquals("no overflow", Money.MAX_MINOR, loan.copy(emiAmountMinor = Money.MAX_MINOR, totalMonths = Int.MAX_VALUE, principalMinor = 0).limitHeldMinor)
+        // Never below the real rest of a loan with interest, here 2 % a month, worked out with each month's split.
+        var rest = 100_000.0
+        val instalment = 100_000 * 0.02 / (1 - Math.pow(1.02, -12.0))
+        for (paid in 0 until 12) {
+            val held = loan.copy(emiAmountMinor = Math.ceil(instalment).toLong(), paidMonths = paid).limitHeldMinor
+            assertTrue("$paid: $held < $rest", held >= rest)
+            rest = rest * 1.02 - instalment
+        }
+    }
+
+    @Test fun anEmiOnACardIsInTheLimitOnceAndInTheDebtOnlyWhenRecorded() {
+        fun gold(plans: List<EmiPlanEntity>, more: List<LedgerRow> = emptyList()) = Overview.build(accounts, cards, plans, sums, entries + more, today, zone).cards[0].status
+        val plan = phone.copy(sourceAccountId = "gold", emiAmountMinor = 5_000, totalMonths = 6, paidMonths = 0, principalMinor = 30_000)
+        assertEquals(listOf(4_000L, 30_000L, 66_000L), gold(listOf(plan)).run { listOf(balanceOwedMinor, emiHeldMinor, availableMinor) })
+        // One instalment recorded: it moves from what is held to what is owed, and the limit left stays.
+        val paid = gold(listOf(plan.copy(paidMonths = 1)), listOf(row(TxType.EMI_PAYMENT, 5_000, "gold", day = "2026-12-05")))
+        assertEquals(listOf(9_000L, 25_000L, 66_000L), paid.run { listOf(balanceOwedMinor, emiHeldMinor, availableMinor) })
+        assertEquals("other cards, closed EMIs and other currencies hold nothing of it", 0L, gold(listOf(phone, plan.copy(status = EmiStatus.FORECLOSED), plan.copy(currency = "USD"))).emiHeldMinor)
+    }
+
+    /** "To pay now" and the credit on the next bill are the card's balance, and Home shows the same bill. */
+    @Test fun aRefundKeepsTheBillOnHomeAndTheBalance() {
+        val refund = row(TxType.CARD_REFUND, 2_500, "gold", day = "2026-12-14")
+        val v = Overview.build(accounts, cards, emptyList(), sums.map { if (it.accountId == "gold" && it.currency == "INR") it.copy(amountMinor = 1_500) else it }, entries + refund, today, zone)
+        val gold = v.cards[0]
+        assertEquals(listOf(2_000L, -500L, 1_500L), gold.status.run { listOf(billedUnpaidDueMinor, nextBillMinor, balanceOwedMinor) })
+        assertEquals(listOf(2_000L), v.due.filter { it.id == "gold" }.map { it.amountMinor })
+        assertEquals("the database's balance", 1_500L, -(gold.account.openingBalanceMinor + 1_500))
+        assertEquals(setOf(Total("INR", 1_900), Total("USD", 70)), v.owedOnCards.toSet())
     }
 }

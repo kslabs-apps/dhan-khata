@@ -19,11 +19,13 @@ import com.ks.expense.data.Category
 import com.ks.expense.data.CreditCardMetaEntity
 import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.EmiPlanEntity
+import com.ks.expense.data.RecurringRule
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.data.TransactionRepository
 import com.ks.expense.ledger.AccountType
 import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.TxType
+import com.ks.expense.recurring.RecurringDialog
 import com.ks.expense.reminders.ReminderSettings
 import com.ks.expense.reports.Insights
 import com.ks.expense.reports.Months
@@ -160,6 +162,12 @@ fun QuickAddPreview() = InSheet { EntryForm(null, EntryStart(quickTypes(accounts
 @ScreenPreviews @Composable
 fun BillPaymentPreview() = InSheet { EntryForm(null, EntryStart(listOf(TxType.CARD_BILL), "card", 2_000_00), accounts, categories, "INR", { _, _ -> true }) }
 
+/** A refund the day after the bill: the question about its purchase. */
+@ScreenPreviews @Composable
+fun RefundPreview() = InSheet {
+    EntryForm(null, EntryStart(listOf(TxType.CARD_REFUND), "card", 400_00), accounts, categories, "INR", { _, _ -> true }, billDays = mapOf("card" to LocalDate.now().minusDays(1).dayOfMonth))
+}
+
 @ScreenPreviews @Composable
 fun BankFormPreview() = InSheet { BankForm(null, 0, false, "INR", AccountActions()) { true } }
 
@@ -170,13 +178,26 @@ fun CardFormPreview() = InSheet { CardForm(accounts[2], CreditCardMetaEntity("ca
 fun PersonFormPreview() = InSheet { PersonForm(accounts[4], true, "INR", AccountActions(onClose = {})) { true } }
 
 @ScreenPreviews @Composable
-fun EmiFormPreview() = InSheet { EmiForm(null, false, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }, today, { true }) }
+fun EmiFormPreview() = InSheet { EmiForm(null, false, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }.sortedBy { it.type != AccountType.CREDIT_CARD }, today, { true }) }
 
 @ScreenPreviews @Composable
 fun EmiPayPreview() = InSheet { EmiPaymentForm(emis[0], false, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }) { _, _, _, _ -> true } }
 
 @ScreenPreviews @Composable
 fun EmiClosePreview() = InSheet { EmiPaymentForm(emis[0], true, accounts.filter { it.type in TxType.EMI_PAYMENT.accounts }) { _, _, _, _ -> true } }
+
+private val rule = RecurringRule(1, 649_00, "USD", 3, "Netflix", "monthly", 20, LocalDate.of(2026, 12, 20).toEpochDay(), createdAt = 1, accountId = "card")
+
+@ScreenPreviews @Composable
+fun RecurringPreview() = KsTheme { RecurringDialog(rule, categories, accounts, overview.emiAccounts, { true }, {}, {}) }
+
+/** A refund after the bill, and a card in which nothing is owed. */
+@ScreenPreviews @Composable
+fun CardCreditPreview() = InPage("Gold card") {
+    val more = listOf(entry("r", TxType.CARD_REFUND, 5_000_00, "2026-12-14", "card", category = 1))
+    val view = Overview.build(accounts, listOf(CreditCardMetaEntity("card", 1_00_000_00, 10, 18)), emptyList(), emptyList(), entries + more, today)
+    AccountDetail(null, view.cards[0], Months.days(more, zone), names, today, it, {}, {})
+}
 
 @ScreenPreviews @Composable
 fun SettingsPartsPreview() = InSheet {

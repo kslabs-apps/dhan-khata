@@ -74,6 +74,7 @@ data class Budget(
 /**
  * A recurring expense: on [nextDue] (a local date as epoch day) an expense is added and the date
  * moves on by [cycle] (`weekly`, `monthly`, `yearly`), keeping [anchorDay] for months.
+ * It is paid from [accountId], a bank account, cash or a card. Its amount stays in [currency], whatever the account's is.
  */
 @Entity(
     tableName = "recurring_rule",
@@ -98,4 +99,5 @@ data class RecurringRule(
     @ColumnInfo(name = "next_due") val nextDue: Long,
     val active: Boolean = true,
     @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "account_id", defaultValue = DefaultAccount.ID) val accountId: String = DefaultAccount.ID,
 )

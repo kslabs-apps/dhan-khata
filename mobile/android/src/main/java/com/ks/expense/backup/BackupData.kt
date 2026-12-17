@@ -42,7 +42,7 @@ data class BackupData(
             budgets.map { it.id }.areIds() && budgets.map { it.categoryId }.let { it.toSet().size == it.size } &&
             budgets.all { (it.categoryId == null || it.categoryId in categoryIds) && valid(it.amountMinor, it.currency) } &&
             rules.map { it.id }.areIds() && rules.all {
-                it.categoryId in categoryIds && valid(it.amountMinor, it.currency) && Cycle.parse(it.cycle) != null && it.anchorDay in 1..31
+                it.categoryId in categoryIds && accountTypes[it.accountId] in TxType.EXPENSE.accounts && valid(it.amountMinor, it.currency) && Cycle.parse(it.cycle) != null && it.anchorDay in 1..31
             } &&
             (defaultCurrency == null || Currencies.isValid(defaultCurrency))
     }
@@ -52,6 +52,7 @@ data class BackupData(
         val target = entry.targetAccountId?.let { accounts[it] ?: return false }
         return Ledger.allowed(entry.txType, account, target) && entry.accountId != entry.targetAccountId &&
             entry.countsTowardSpend == entry.txType.countsTowardSpend && valid(entry.amountMinor, entry.currency) &&
+            (entry.refundStatementDay == null || entry.txType == TxType.CARD_REFUND) &&
             if (entry.categoryId == null) entry.txType != TxType.EXPENSE else entry.categoryId in categories
     }
 

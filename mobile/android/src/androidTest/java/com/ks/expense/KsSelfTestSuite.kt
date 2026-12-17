@@ -2,6 +2,7 @@ package com.ks.expense
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -11,7 +12,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import android.view.KeyEvent
+import android.view.View
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,6 +38,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.core.os.LocaleListCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.room.testing.MigrationTestHelper
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -103,14 +109,54 @@ class KsSelfTestSuite {
     private var scenario: ActivityScenario<MainActivity>? = null
     private lateinit var res: Resources
 
+    /**
+     * A person's own phone, not an emulator: its screen size, density and text size are never touched, nor reset
+     * (the home screen could be rearranged), so `u3.sizes` does not run there.
+     */
+    private val ownPhone = Build.HARDWARE !in setOf("ranchu", "goldfish")
+
+    /** What the app had before the run, read before anything changes; null until then. */
+    private var before: Before? = null
+
+    private class Before(
+        val data: BackupData,
+        val languages: LocaleListCompat,
+        val theme: ThemeMode,
+        val currency: String,
+        val reminders: Boolean,
+        val lastLook: LocalDate?,
+    )
+
+    private fun readBefore(): Before {
+        // The data first: opening the app adds the recurring expenses that are due.
+        val data = runBlocking { everything() }
+        val lastLook = app.settings.lastLook
+        // Without a screen Android does not tell the language.
+        val languages = ActivityScenario.launch(MainActivity::class.java).use {
+            var now = LocaleListCompat.getEmptyLocaleList()
+            it.onActivity { now = AppCompatDelegate.getApplicationLocales() }
+            now
+        }
+        return Before(data, languages, app.settings.themeMode.value, app.settings.defaultCurrency.value, app.settings.reminders.value, lastLook)
+    }
+
     private fun log(line: String) {
         Log.i("KsSelfTest", line)
     }
 
+    // issue: EM-016
     @Test
     fun selfTest() {
         // A debug build on a developer's phone has another id; only the DEV build may be emptied by this test.
         assumeTrue("only on a DEV build, not ${app.packageName}", app.packageName.endsWith(".dev"))
+        runBlocking { app.openStore() }
+        // The run turns the lock on and off, and a person's own PIN cannot be put back.
+        check(!ownPhone || app.lock.kind.value == null) { "turn off the DEV app's lock first" }
+        before = readBefore()
+        instrumentation.runOnMainSync {
+            app.setReminders(false)
+            app.settings.setDefaultCurrency(Money.DEFAULT_CURRENCY)
+        }
         val result = SelfTestResult("ks-expense-manager", "android", BuildConfig.VERSION_NAME, heartbeat = ::log, stdout = ::log)
         val out = File(app.cacheDir, "selftest/result.txt")
         var current = ""
@@ -135,7 +181,7 @@ class KsSelfTestSuite {
             step("lock.pin", ::lock)
             step("u1.language", ::language)
             step("u2.theme", ::theme)
-            step("u3.sizes", ::sizes)
+            if (ownPhone) log("u3.sizes not run: a person's own phone") else step("u3.sizes", ::sizes)
             step("u4.upgrade", ::upgrade)
             result.pass(out)
         } catch (e: Throwable) {
@@ -148,25 +194,32 @@ class KsSelfTestSuite {
 
     @After
     fun putBack() {
-        if (!app.packageName.endsWith(".dev")) return
+        val before = before ?: return
         // Before the app closes: without a screen Android does not take the language.
-        instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList()) }
+        instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(before.languages) }
         scenario?.close()
-        shell("wm size reset")
-        shell("wm density reset")
-        shell("settings put system font_scale 1.0")
+        if (!ownPhone) {
+            shell("wm size reset")
+            shell("wm density reset")
+            shell("settings put system font_scale 1.0")
+        }
         instrumentation.runOnMainSync {
-            app.settings.setThemeMode(ThemeMode.SYSTEM)
-            ThemeMode.SYSTEM.apply()
-            app.setReminders(false)
+            app.settings.setThemeMode(before.theme)
+            before.theme.apply()
+            app.settings.setDefaultCurrency(before.currency)
+            app.setReminders(before.reminders)
+            app.settings.lastLook = before.lastLook
         }
         runBlocking {
             app.lock.turnOff()
             app.lock.lockout.reset()
-            dao.replaceAll(starting, emptyList())
+            before.data.run { dao.replaceAll(categories, transactions, budgets, rules, accounts, cards, emiPlans) }
         }
         app.getSystemService(NotificationManager::class.java).cancelAll()
         files.deleteRecursively()
+        // Android writes settings a moment later, and the process ends with the test: this one waits for the disk.
+        @Suppress("ApplySharedPref", "UseKtx")
+        app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().commit()
     }
 
     // ---- the steps
@@ -351,6 +404,7 @@ class KsSelfTestSuite {
             accounts = listOf(AccountEntity("bank", "Savings", AccountType.BANK_UPI, createdAtEpochMs = 2)),
             emis = listOf(EmiPlanEntity("p", "Phone", "bank", emiAmountMinor = 400_137, totalMonths = 12, paidMonths = 0, debitDay = today.dayOfMonth, nextDueEpochDay = today.toEpochDay())),
         )
+        // Taking it back would end the app in the middle of the run; it goes when the DEV app is uninstalled.
         if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${app.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
         waitText(R.string.due_title)
         tapText(R.string.due_remind)
@@ -400,7 +454,7 @@ class KsSelfTestSuite {
     /** U1: Hindi everywhere, nothing left in English, nothing cut off; then English. */
     private fun language() {
         for (tag in listOf("hi", "en")) {
-            instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag)) }
+            setLanguage(tag)
             everyScreen(tag, tag) { where, texts ->
                 // INR and the like are currency codes; the languages are named in their own language.
                 val english = LayoutAudit.englishInHindi(texts, allowed = listOf("English", "EMI", "UPI", "INR", "CSV", "FY2026", "Dhan Khata DEV"))
@@ -432,20 +486,19 @@ class KsSelfTestSuite {
             scenario = null
             shell("wm size $size")
             shell("wm density $density")
-            Thread.sleep(1_500)
+            expected = { it.densityDpi == density && it.orientation == if (size.startsWith("720")) Configuration.ORIENTATION_PORTRAIT else Configuration.ORIENTATION_LANDSCAPE }
             everyScreen(size, "en")
         }
         shell("wm size reset")
         shell("wm density reset")
         shell("settings put system font_scale 1.5")
-        instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("hi")) }
         try {
-            Thread.sleep(1_500)
+            setLanguage("hi") { it.fontScale == 1.5f && it.densityDpi != 360 }
             everyScreen("large text", "hi")
         } finally {
             shell("settings put system font_scale 1.0")
-            instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("en")) }
         }
+        setLanguage("en") { it.fontScale == 1f }
     }
 
     /** U4: the plain database that android-v0.5.4 left opens encrypted, with every expense, budget and rule. */
@@ -546,13 +599,39 @@ class KsSelfTestSuite {
         runBlocking { dao.replaceAll(data.categories, data.transactions, data.budgets, data.rules, data.accounts, data.cards, data.emiPlans) }
     }
 
+    /** What the screen must have before a step goes on ([setLanguage]). */
+    private var expected: (Configuration) -> Boolean = { true }
+
+    /**
+     * Android tells the app of a new language (or text size) a moment later and then makes the open screen again: an
+     * open sheet comes back with its keyboard, and the Back key that had just closed it is lost. So nothing goes on
+     * before the open screen has the language, and [and] what was changed with it.
+     */
+    private fun setLanguage(tag: String, and: (Configuration) -> Boolean = { true }) {
+        instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag)) }
+        expected = { it.locales[0].language == tag && and(it) }
+        val start = System.currentTimeMillis()
+        waitFor("the screen in $tag") { asExpected() }
+        log("the screen is in $tag after ${System.currentTimeMillis() - start} ms")
+    }
+
+    private fun asExpected(): Boolean {
+        var now = false
+        scenario!!.onActivity { now = expected(it.resources.configuration) }
+        return now
+    }
+
     /** Starts the app again; unless [keep], with nothing in it but [accounts] and [emis]. */
     private fun launch(keep: Boolean = false, accounts: List<AccountEntity> = emptyList(), emis: List<EmiPlanEntity> = emptyList()) {
         scenario?.close()
         if (!keep) runBlocking { dao.replaceAll(starting, emptyList(), accounts = listOf(DefaultAccount.create(1)) + accounts, emiPlans = emis) }
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitFor("the first screen") { shown(hasTestTag("tab-HOME")) }
-        scenario!!.onActivity { res = it.resources }
+        waitFor("the first screen") { shown(hasTestTag("tab-HOME")) && asExpected() }
+        scenario!!.onActivity {
+            res = it.resources
+            // So that a phone does not go to sleep, without changing its setting.
+            it.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     private fun night(): Boolean {
@@ -670,6 +749,10 @@ class KsSelfTestSuite {
         tapText(R.string.insights_year)
         audit("year")
         sheet("quick add") { tapNamed(R.string.expense_add) }
+        sheet("refund") {
+            tapNamed(R.string.expense_add)
+            tap("type-${TxType.CARD_REFUND.name}")
+        }
         tab(Tab.PEOPLE)
         page("person", accounts.getValue("ravi").name)
         sheet("new person") { tapText(R.string.people_add) }
@@ -698,7 +781,7 @@ class KsSelfTestSuite {
     /** The Back key, again if the first one only closed the keyboard. */
     private fun back(what: String, closed: () -> Boolean) {
         repeat(4) {
-            shell("input keyevent 4")
+            pressBack(what)
             val end = System.currentTimeMillis() + 2_000
             while (System.currentTimeMillis() < end) {
                 runCatching { compose.waitForIdle() }
@@ -706,7 +789,34 @@ class KsSelfTestSuite {
                 Thread.sleep(20)
             }
         }
-        error("$what did not close")
+        error("$what did not close: ${windowState()}")
+    }
+
+    /**
+     * The only key this test presses. A key goes to whatever is in front, also to another app or the system, so the
+     * test stops when that is not a window of this app.
+     */
+    private fun pressBack(what: String) {
+        val end = System.currentTimeMillis() + WAIT_MILLIS
+        while (!hasFocus()) {
+            check(System.currentTimeMillis() < end) { "stopped before the Back key for $what: another window is in front of the app: ${windowState()}" }
+            Thread.sleep(20)
+        }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+    }
+
+    /** The views of this app's windows: the screen, and a sheet or a dialog over it. */
+    private fun views(): List<View> = compose.onAllNodes(isRoot()).fetchSemanticsNodes().mapNotNull { (it.root as? ViewRootForTest)?.view }
+
+    /** Whether one of this app's windows gets the keys. The keyboard has no focus of its own. */
+    private fun hasFocus(): Boolean = runCatching { views().any { it.hasWindowFocus() } }.getOrDefault(false)
+
+    private fun windowState(): String {
+        val own = runCatching {
+            views().joinToString { "focus=${it.hasWindowFocus()} keyboard=${ViewCompat.getRootWindowInsets(it)?.isVisible(WindowInsetsCompat.Type.ime())}" }
+        }.getOrElse { "$it" }
+        val front = shell("dumpsys window").lineSequence().map { it.trim() }.filter { it.startsWith("mCurrentFocus") }.distinct().joinToString()
+        return "$front; windows of the app: $own"
     }
 
     private fun windows() = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
@@ -750,9 +860,8 @@ class KsSelfTestSuite {
     /** Scrolled out of sight (no bounds) or just a sliver at the edge of the list. */
     private fun SemanticsNode.isVisible(): Boolean = boundsInRoot.let { it.width > 0 && it.height >= size.height * 0.5f }
 
-    private fun shell(command: String) {
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
-    }
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { String(it.readBytes()) }
 
     private companion object {
         const val WAIT_MILLIS = 15_000L

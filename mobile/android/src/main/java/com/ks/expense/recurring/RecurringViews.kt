@@ -47,6 +47,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ks.expense.R
 import com.ks.expense.data.Category
+import com.ks.expense.data.AccountEntity
+import com.ks.expense.ledger.TxType
+import com.ks.expense.ui.PickChip
+import com.ks.expense.ui.Quiet
+import com.ks.expense.ui.accountLabel
 import com.ks.expense.data.RecurringRule
 import com.ks.expense.transactions.AMOUNT_LENGTH
 import com.ks.expense.transactions.Money
@@ -76,21 +81,28 @@ fun cycleLabel(cycle: Cycle?): String = stringResource(
 @Composable
 fun formatDate(date: LocalDate): String = date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(appLocale()))
 
-/** "Every month · next 1 Dec 2026", or "Paused". */
+/** "Every month · next 1 Dec 2026 · Gold card", or "Paused". */
 @Composable
-fun ruleSummary(rule: RecurringRule): String =
+fun ruleSummary(rule: RecurringRule, account: AccountEntity?): String = listOfNotNull(
     if (!rule.active) {
         cycleLabel(Cycle.parse(rule.cycle)) + " · " + stringResource(R.string.recurring_paused)
     } else {
         cycleLabel(Cycle.parse(rule.cycle)) + " · " + stringResource(R.string.recurring_next, formatDate(LocalDate.ofEpochDay(rule.nextDue)))
-    }
+    },
+    account?.let { accountLabel(it) },
+).joinToString(" · ")
 
-/** Edits a recurring expense: amount, category, note, how often, the next date, paused or not. */
+/**
+ * Edits a recurring expense: amount, category, note, how often, the next date, the account, paused or not.
+ * [accounts] are all there are; [emiAccounts] those that running EMIs are paid from.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RecurringDialog(
     rule: RecurringRule,
     categories: List<Category>,
+    accounts: List<AccountEntity>,
+    emiAccounts: Set<String>,
     onSave: suspend (RuleEdit) -> Boolean,
     onDelete: (RecurringRule) -> Unit,
     onDismiss: () -> Unit,
@@ -106,6 +118,10 @@ fun RecurringDialog(
     var active by rememberSaveable { mutableStateOf(rule.active) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var accountId by rememberSaveable { mutableStateOf(rule.accountId) }
+    val account = accounts.firstOrNull { it.id == accountId }
+    // Nothing is paid from a closed account, so it can only stay while the recurring expense is paused.
+    val closed = active && account?.isArchived == true
     val amount = Money.parse(amountText, rule.currency)
     val today = LocalDate.now()
 
@@ -154,6 +170,16 @@ fun RecurringDialog(
                     onClick = { pickingDate = true },
                     label = { Text(stringResource(R.string.recurring_next, formatDate(LocalDate.ofEpochDay(nextDue)))) },
                 )
+                PickChip(
+                    stringResource(R.string.entry_from, account?.let { accountLabel(it) } ?: stringResource(R.string.entry_choose)),
+                    accounts.filter { it.type in TxType.EXPENSE.accounts && (!it.isArchived || it.id == rule.accountId) },
+                    { accountLabel(it) },
+                    { accountId = it.id },
+                    Modifier.testTag("rule-account"),
+                )
+                if (closed) Text(stringResource(R.string.recurring_account_closed), color = MaterialTheme.colorScheme.error)
+                if (account != null && account.currency != rule.currency) Quiet(stringResource(R.string.recurring_other_currency, account.currency, rule.currency))
+                if (accountId in emiAccounts) Quiet(stringResource(R.string.recurring_emi_hint))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.recurring_active), modifier = Modifier.weight(1f))
                     Switch(checked = active, onCheckedChange = { active = it })
@@ -163,8 +189,8 @@ fun RecurringDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = amount != null,
-                onClick = { saving.start { onSave(RuleEdit(amount!!, categoryId, note.trim(), cycle, pickedDue, active, pickedFrom)) } },
+                enabled = amount != null && account != null && !closed,
+                onClick = { saving.start { onSave(RuleEdit(amount!!, categoryId, note.trim(), cycle, pickedDue, active, accountId, pickedFrom)) } },
             ) { Text(stringResource(R.string.common_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },

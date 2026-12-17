@@ -7,7 +7,8 @@ import java.time.ZoneId
 
 /**
  * Version 4: accounts, cards, EMIs and one `transactions` table. Every expense becomes an `EXPENSE` from
- * the default account with the same amount, currency, time, category, note and creation time. The old
+ * the default account with the same amount, currency, time, category, note and creation time, and every
+ * recurring expense is paid from that account, as it was. The old
  * table is dropped only after every row was found again with the same values. Room runs this in one
  * transaction, so a failure or the app ending in the middle leaves version 3 as it was.
  */
@@ -15,6 +16,7 @@ class Migration3To4(private val zone: () -> ZoneId = ZoneId::systemDefault) : Mi
     override fun migrate(db: SupportSQLiteDatabase) {
         TABLES.forEach(db::execSQL)
         DefaultAccount.insert(db)
+        db.execSQL("ALTER TABLE recurring_rule ADD COLUMN account_id TEXT NOT NULL DEFAULT '${DefaultAccount.ID}'")
         copyExpenses(db)
         check(count(db, "SELECT COUNT(*) FROM expense") == count(db, "SELECT COUNT(*) FROM transactions")) { "not every expense was copied" }
         check(count(db, MISSING) == 0L) { "an expense changed while it was copied" }
@@ -68,7 +70,7 @@ class Migration3To4(private val zone: () -> ZoneId = ZoneId::systemDefault) : Mi
             "CREATE TABLE IF NOT EXISTS `transactions` (`id` TEXT NOT NULL, `tx_type` TEXT NOT NULL, `amount_minor` INTEGER NOT NULL, `currency` TEXT NOT NULL, " +
                 "`account_id` TEXT NOT NULL, `target_account_id` TEXT, `category_id` INTEGER, `emi_plan_id` TEXT, `counts_toward_spend` INTEGER NOT NULL, " +
                 "`occurred_at_ms` INTEGER NOT NULL, `epoch_day` INTEGER NOT NULL, `year_month` TEXT NOT NULL, `financial_year` TEXT NOT NULL, `note` TEXT, " +
-                "`created_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                "`created_at_epoch_ms` INTEGER NOT NULL, `refund_statement_day` INTEGER, PRIMARY KEY(`id`))",
         ) + listOf("source_account_id", "status").map { index("emi_plans", it) } +
             listOf(
                 "epoch_day", "year_month", "financial_year", "account_id", "target_account_id", "category_id",

@@ -30,6 +30,7 @@ class BackupJsonTest {
     private val categories = listOf(Category(1, "food", null, "🍽️", false, 0), Category(2, null, "चाय, \"special\"", "☕", true, 1))
     private val budgets = listOf(Budget(1, null, 1_000_000, "INR"), Budget(2, 2, 50_000, "INR"))
     private val rules = listOf(RecurringRule(1, 1_500_000, "INR", 1, "Rent", "monthly", 31, 20_500, false, 9))
+    private val onCard = RecurringRule(2, 64_900, "USD", 2, "Netflix", "monthly", 5, 20_500, true, 9, "card")
     private val expenses = listOf(
         Expense(TransactionRepository.oldExpenseId(1), 25_000, "INR", 1, "Lunch\nwith friends", 1_700_000_000_000, 1_700_000_000_001),
         Expense(TransactionRepository.oldExpenseId(2), 1_000_000_000_000_000, "USD", 2, "", 5, 6),
@@ -39,10 +40,12 @@ class BackupJsonTest {
         expenses + TransactionRepository.derived(
             expenses[0].copy(id = "bill", txType = TxType.CARD_BILL, targetAccountId = "card", categoryId = null, note = null),
             zone,
-        ),
+        ) + listOf(20_400L, null).mapIndexed { n, answer ->
+            TransactionRepository.derived(expenses[0].copy(id = "refund$n", txType = TxType.CARD_REFUND, accountId = "card", refundStatementDay = answer), zone)
+        },
         budgets,
         "USD",
-        rules,
+        rules + onCard,
         listOf(DefaultAccount.create(3), AccountEntity("card", "Card", AccountType.CREDIT_CARD, "INR", -5, "note", true, 4)),
         listOf(CreditCardMetaEntity("card", 10_000_000, 15, 5)),
         listOf(EmiPlanEntity("p", "Phone", "card", "INR", 1_200_000, 1_250, 107_000, 12, 2, 5, 20_000, true, EmiStatus.FORECLOSED)),
@@ -98,6 +101,8 @@ class BackupJsonTest {
             good.change("\"type\": \"CARD_BILL\"", "\"type\": \"GIFT\""),
             good.change("\"type\": \"CARD_BILL\"", "\"type\": \"IOU_LENT\""),
             good.change("\"amountMinor\": 25000", "\"amountMinor\": 250.5"),
+            good.change("\"refundStatementDay\": 20400", "\"refundStatementDay\": \"yes\""),
+            good.change("\"type\": \"CARD_REFUND\"", "\"type\": \"EXPENSE\""),
             good.change("\"amountMinor\": 25000", "\"amountMinor\": \"25000\""),
             good.change("\"paidMonths\": 2", "\"paidMonths\": 4294967298"),
             good.change("\"categoryId\": 2", "\"categoryId\": 3"),
@@ -109,4 +114,19 @@ class BackupJsonTest {
     }
 
     private fun String.change(from: String, to: String) = also { assertTrue(from, from in it) }.replace(from, to)
+
+    /** A DEV build's file from before recurring expenses had an account: they are paid from Cash. */
+    @Test fun aRecurringExpenseWithoutAnAccountIsPaidFromCash() {
+        val root = JSONObject(BackupJson.write(data, 1))
+        root.getJSONArray("recurring").let { list -> (0 until list.length()).forEach { list.getJSONObject(it).remove("accountId") } }
+        assertEquals(listOf(DefaultAccount.ID, DefaultAccount.ID), BackupJson.read(root.toString(), zone)!!.rules.map { it.accountId })
+    }
+
+    /** A refund from a file that knows nothing of the question counts by its date. */
+    // issue: EM-015
+    @Test fun aRefundWithoutAnAnswerHasNone() {
+        val root = JSONObject(BackupJson.write(data, 1))
+        root.getJSONArray("transactions").let { list -> (0 until list.length()).forEach { list.getJSONObject(it).remove("refundStatementDay") } }
+        assertEquals(data.transactions.map { it.copy(refundStatementDay = null) }, BackupJson.read(root.toString(), zone)!!.transactions)
+    }
 }

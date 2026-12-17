@@ -1,6 +1,7 @@
 package com.ks.expense.data
 
 import com.ks.expense.ledger.BalanceKey
+import com.ks.expense.ledger.CreditCardCycleEngine
 import com.ks.expense.ledger.EmiSchedule
 import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.Ledger
@@ -36,7 +37,16 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
         }
         require(Ledger.validAmount(entry.amountMinor)) { "not an amount" }
         require(entry.categoryId != null || entry.txType != TxType.EXPENSE) { "an expense has a category" }
-        dao.saveTransaction(derived(entry, zone()), rule)
+        dao.saveTransaction(withFittingAnswer(derived(entry, zone())), rule)
+    }
+
+    /** [entry] without an answer about its bill that does not fit its kind, date, currency and card. */
+    private suspend fun withFittingAnswer(entry: TransactionEntity): TransactionEntity {
+        val answer = entry.refundStatementDay ?: return entry
+        val statementDay = dao.statementDay(entry.accountId)
+        val fits = entry.txType == TxType.CARD_REFUND && statementDay != null && dao.account(entry.accountId)?.currency == entry.currency &&
+            answer in CreditCardCycleEngine.answers(statementDay, entry.epochDay)
+        return if (fits) entry else entry.copy(refundStatementDay = null)
     }
 
     /**
@@ -114,14 +124,14 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
          */
         fun numberOf(id: String): Long = UUID.nameUUIDFromBytes(id.toByteArray()).mostSignificantBits ushr 17
 
-        /** [expense] as a transaction from the default account. */
-        fun expenseEntry(expense: Expense, zone: ZoneId): TransactionEntity = derived(
+        /** [expense] as a transaction from [accountId]. */
+        fun expenseEntry(expense: Expense, zone: ZoneId, accountId: String = DefaultAccount.ID): TransactionEntity = derived(
             TransactionEntity(
                 id = expense.id,
                 txType = TxType.EXPENSE,
                 amountMinor = expense.amountMinor,
                 currency = expense.currency,
-                accountId = DefaultAccount.ID,
+                accountId = accountId,
                 categoryId = expense.categoryId,
                 countsTowardSpend = true,
                 occurredAtMs = expense.occurredAt,

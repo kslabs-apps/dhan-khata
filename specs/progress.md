@@ -7,10 +7,7 @@ tags: [progress, plan, hand-over]
 
 # Progress
 
-Updated 2026-12-17. Both halves of [Build plan v2](plan-v2.md) are built. Branches, not pushed by the session that built them:
-
-- `dev` and `part-a` (`d988466`): the first half, `ks-utility` `v0.32.0`, the suite's workflows.
-- `feat/v2-screens`, on top of it: everything else below.
+Updated 2026-12-17. Both halves of [Build plan v2](plan-v2.md) are built. They are merged into `main`. The branch `fix/owner-rules` has the rules the owner decided on 2026-12-17: refunds on the last or the next bill as the person answers, EMIs in the card's limit, and the account of a recurring expense.
 
 ## State
 
@@ -25,12 +22,12 @@ Updated 2026-12-17. Both halves of [Build plan v2](plan-v2.md) are built. Branch
 
 Safe-to-Spend is deferred by the owner.
 
-The faults of the review of 2026-12-17 are fixed, each with a test: [Issues](issues.md) `EM-001` to `EM-014`.
+The faults of the review of 2026-12-17 are fixed, each with a test: [Issues](issues.md) `EM-001` to `EM-016`.
 
 ## Next step
 
-1. Pull request 2 (`feat/v2-screens`): push the review fixes and merge (the orchestrator); then the DEV build and the release workflow's first run with the self-test.
-2. The owner looks at the DEV build and confirms the assumptions below.
+1. Push and merge `fix/owner-rules` (the orchestrator); then the DEV build and the release workflow's first run with the self-test. A DEV build from before 2026-12-17 has another version 4 and has to be removed first ([Build plan v2](plan-v2.md) section 2).
+2. The owner looks at the DEV build and confirms the three assumptions that are left.
 3. New phone screenshots for [Google Play](google-play.md).
 
 ## Waiting for a decision

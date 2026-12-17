@@ -7,13 +7,21 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.ks.expense.data.AccountEntity
+import com.ks.expense.data.CreditCardMetaEntity
+import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.Expense
 import com.ks.expense.data.ExpenseDatabase
 import com.ks.expense.data.RecurringRule
 import com.ks.expense.data.TransactionRepository
+import com.ks.expense.ledger.AccountType
+import com.ks.expense.ledger.BalanceKey
 import com.ks.expense.recurring.Cycle
+import com.ks.expense.recurring.RuleEdit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +49,45 @@ class RecurringTest {
             val added = dao.allExpenses()
             assertEquals(listOf("2026-10-05", "2026-11-05"), added.map { java.time.Instant.ofEpochMilli(it.occurredAt).atZone(zone).toLocalDate().toString() })
             assertEquals(LocalDate.of(2026, 12, 5).toEpochDay(), dao.allRecurringRules().first { it.note == "Rent" }.nextDue)
+        } finally {
+            db.close()
+        }
+    }
+
+    /** Each is paid from its own account, in its own currency. */
+    @Test fun dueRulesArePaidFromTheirAccountAndNeverFromAClosedOne() = runBlocking {
+        val db = ExpenseDatabase.inMemory(context)
+        try {
+            val dao = db.dao()
+            val food = dao.allCategories().first().id
+            val today = LocalDate.of(2026, 12, 17)
+            fun rule(note: String, accountId: String, currency: String = "INR") = RecurringRule(
+                amountMinor = 100, currency = currency, categoryId = food, note = note, cycle = "monthly", anchorDay = 5,
+                nextDue = LocalDate.of(2026, 12, 5).toEpochDay(), createdAt = 1, accountId = accountId,
+            )
+            val card = AccountEntity("card", "Card", AccountType.CREDIT_CARD, "INR", createdAtEpochMs = 1)
+            val shut = AccountEntity("shut", "Shut", AccountType.BANK_UPI, "INR", createdAtEpochMs = 1)
+            dao.saveAccount(card, CreditCardMetaEntity("card", 0, 10, 28))
+            dao.saveAccount(shut)
+            dao.insertRules(listOf(rule("a", DefaultAccount.ID), rule("b", "card", "USD"), rule("c", "shut"), rule("d", "gone")))
+            assertFalse("a recurring expense uses it", dao.deleteAccount("shut"))
+            dao.setArchived(shut, true)
+            fun active() = runBlocking { dao.allRecurringRules() }.map { it.active }
+            assertEquals(listOf(true, true, false, true), active())
+
+            assertEquals(2, dao.applyDueRules(today, zone, 0))
+            assertEquals(setOf("a" to DefaultAccount.ID, "b" to "card"), dao.allTransactions().map { it.note to it.accountId }.toSet())
+            assertEquals("never booked to another account", listOf(true, true, false, false), active())
+            assertEquals(mapOf(BalanceKey("card", "USD") to -100L, BalanceKey("card", "INR") to 0L), TransactionRepository(dao).balances().filterKeys { it.accountId == "card" })
+
+            // Opened again it stays paused. Paid from the card and turned on, it goes on without what it skipped.
+            dao.setArchived(dao.account("shut")!!, false)
+            val c = dao.allRecurringRules()[2]
+            assertFalse(c.active)
+            dao.editRule(c.id, RuleEdit(100, food, "c", Cycle.MONTHLY, null, true, "card"), today)
+            assertEquals(0, dao.applyDueRules(today, zone, 0))
+            assertEquals("card" to LocalDate.of(2027, 1, 5).toEpochDay(), dao.allRecurringRules()[2].run { accountId to nextDue })
+            assertTrue(dao.deleteAccount("shut"))
         } finally {
             db.close()
         }

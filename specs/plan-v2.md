@@ -37,6 +37,9 @@ Preserves existing Kotlin, Jetpack Compose Material 3, Room 2.8.5 (KSP), `kotlin
 2. Seed default primary account (`id = "cash_default"`, `name = "Cash / Primary"`, `type = "CASH"`, `opening_balance_minor = 0`, `currency = "INR"`).
 3. Migrate all legacy `expense` rows (and preserve `category`, `budget`, `recurring_rule` and `ks-tv-launcher` CSV import compatibility) into `transactions` with `tx_type = 'EXPENSE'`, `counts_toward_spend = 1`, `account_id = 'cash_default'`, deriving `year_month` and `financial_year` from `occurred_at` in the device `ZoneId`.
 4. Drop legacy `expense` only after row-count verification in the migration transaction (or mark deprecated cleanly inside the transaction).
+5. Add `recurring_rule.account_id` (`TEXT NOT NULL DEFAULT 'cash_default'`), so every recurring expense stays paid from "Cash".
+
+**Version 4 was changed in place on 2026-12-17** (step 5), instead of adding a version 5: no release ever had version 4, the last one (`android-v0.5.4`) has version 3. So only one migration has to be right, and `schemas/4.json` is the schema that will be released. Backup file version 5 is as new, and got the field `accountId` of a recurring expense the same way; a file without it still restores, paid from "Cash". A DEV build from before this day has the old version 4: Room refuses to open that database and nothing is deleted. Remove that DEV app, or restore its backup file after installing it again. From the first release with version 4 on, every change needs a new version.
 
 ### Unified Double-Entry-Lite Ledger (`TxType` Matrix)
 
@@ -134,6 +137,8 @@ data class TransactionEntity(
     @ColumnInfo(name = "financial_year") val financialYear: String, // Derived ONLY by TransactionRepository: "FY2026-27"
     val note: String? = null,
     @ColumnInfo(name = "created_at_epoch_ms") val createdAtEpochMs: Long,
+    /** Card refunds only: the day of the statement its purchase is on, as the person said; null: not asked. */
+    @ColumnInfo(name = "refund_statement_day") val refundStatementDay: Long? = null,
 )
 ```
 
@@ -153,25 +158,53 @@ Owner's decisions of 2026-12-16, which replace the first version of this section
 
 - `lastClose`: the newest bill date that is not after today.
 - Due date: the due day after `lastClose`, in the same month when the due day comes after the bill day, otherwise in the next month.
-- Charged: the opening balance, every `EXPENSE` and every `EMI_PAYMENT` on the card. Credits: every `CARD_BILL` and `CARD_REFUND`.
-- **To pay now** = what was charged up to `lastClose`, less all credits, never below zero. An unpaid older bill stays in it.
-- **Open bills:** the bill before the last one keeps its own due date while it is not paid, because it can be due on the next bill date or the day before it. When one more bill is made, what is left of it is carried into the newer one. Credits pay the oldest bill first. The two open bills add up to "To pay now".
-- **Owed in all** = everything charged, less all credits, never below zero. **Not billed yet** = the difference of the two.
-- Part of the limit used = owed in all / limit, in hundredths of a percent; none without a limit.
+- **Charged:** the opening balance, every `EXPENSE` and every `EMI_PAYMENT` on the card, less every `CARD_REFUND`, each on the statement its date falls in. **Paid:** every `CARD_BILL`, whatever its date.
+- **To pay now** = what was charged up to `lastClose`, less everything paid, never below zero. An unpaid older bill stays in it.
+- **A refund after the last statement** (owner, 2026-12-17). Dated on the statement's day or before, it is on that statement. Dated after it, the form asks **"Is the refunded purchase on your last bill?"**, with nothing chosen beforehand, and Save says so while it is not answered:
+  - **Yes:** it lowers "To pay now" of that bill at once, never below zero; the rest is credit for the next bill (RBI's card directions: a refund before the due date of an unpaid bill is set against it). 10,000 billed, 4,000 refunded: to pay 6,000; with 6,000 paid, nothing is left, overdue or in credit.
+  - **No:** it lowers only the next bill, never "To pay now".
+  - **No answer** (an older entry or backup) counts as No, so "To pay now" is never too low. While that bill is not paid, the card's page says that a refund is not counted on it and how to change that, also when later purchases leave no credit.
+  - It is asked only where it matters: in the card's own currency, after the card's last bill date and before its next one. An older refund is on a statement already; for a later one there is no last bill yet, so it counts by its date.
+  - `transactions.refund_statement_day` keeps the answer as the day of the statement: the last one on the refund's date (Yes) or the one after it (No). So the answer belongs to one bill: the refund is in that statement and, like everything charged, only carried along in later ones, never taken off twice. When the refund's date, its currency or card, or the card's bill date changes and the day fits no more, there is no answer: the form asks again, and until then it counts by its date.
+- **Next bill** = the card's balance less "To pay now": what is charged since the last statement, less the refunds since then that are not on the last bill, and less what was paid or refunded beyond that bill. Above zero the screen calls it "Not billed yet", below zero "Credit on the next bill". With 1,000 billed and 400 refunded for a purchase that is not on the bill: to pay now 1,000, credit 400, owed in all 600.
+- **Owed in all** = the card's balance with its sign turned; below zero the card is in credit. **To pay now and the next bill always add up to it**, and Home shows the same open bills. In the total of all cards a card in credit counts as nothing owed, because it does not pay another card.
+- **Open bills:** the bill before the last one keeps its own due date while it is not paid, because it can be due on the next bill date or the day before it. When one more bill is made, what is left of it is carried into the newer one. Payments go to the oldest bill first. The two open bills add up to "To pay now".
+- **Limit** (only with a limit): available = limit, less what is owed (never below zero), less what is held for EMIs. The bar shows owed and held together as a part of the limit, in hundredths of a percent.
+
+**What an EMI holds of the card's limit** (owner, 2026-12-17: the rest of the principal reduces the limit, as Indian banks do). The exact rest needs the bank's split of every instalment into principal and interest. The app has no such split and does not invent one. It has the loan if the person typed it, the instalment as typed, and how many are paid:
+
+- Held = the smaller of the loan (`principal_minor`, when typed) and `emi_amount_minor` × the instalments still to come; 0 when the EMI is completed or closed early. Only multiplied and compared: no division, no rounding, no rate.
+- The rest of a loan is never more than the loan, nor more than all that is still to be paid for it. So the estimate is never too low and the available limit never looks too high. Without interest it is exact, to the paise by which the last instalment differs; with interest it is too high by at most the interest still to come. A share by months (loan × months left / months) was not taken: it has to be rounded, and is too low with interest, because the first instalments pay mostly interest.
+- The card's page says that it is an estimate, and the line is called "Available limit, about".
+- Nothing counts twice: an instalment that is recorded is in the card's balance and no longer "still to come". One whose day has passed but is not recorded is still held, and not owed.
+- Only EMIs that are paid from this card, in the card's currency. It uses the limit only: never "To pay now", "Owed in all" or the spending.
+
+**A purchase on EMI is not entered as an expense too.** Entered twice it would count twice, in the spending and in the limit. The EMI form says so when a credit card is chosen; the app does not guess which expense might be that purchase.
 
 **EMIs (`EmiSchedule`).** Months only, no money. A recorded payment is an `EMI_PAYMENT` transaction with the typed amount; it moves the plan to the next instalment. Its id is made from the plan and the instalment's number, so the same instalment cannot be recorded twice. Only the newest payment of a plan can be deleted, which moves the plan back. Closing early records one payment with the typed amount and ends the plan; deleting that payment opens it again. Deleting a plan keeps its payments in the spending.
+
+**Recurring expenses** (owner, 2026-12-17). Each is paid from cash, a bank account or a credit card, chosen when it is made (Repeat is offered for an expense from any of them) or later in its form. Rules from version 3, from a backup without the account and from ks-tv-launcher are paid from "Cash".
+
+- On a card its expense is an ordinary charge on the bill its date falls in.
+- **Closed account:** closing it pauses its recurring expenses. They stay paused when it is opened again, and one can only be turned on with an open account; it then goes on from today. A due rule of a closed or missing account (from a restored file) is paused too. It is never booked to another account.
+- **Deleting:** an account that a recurring expense uses, also a paused one, can be closed but not deleted.
+- **Currency:** the amount stays in the currency it was typed in and nothing is converted. In another currency than the account's it is a balance of its own, on a card shown next to the bill, and the form says so.
+- **EMI on the same account:** the form says that EMIs are recorded under EMIs, because repeating one as an expense too would count it twice. The app does not guess which expense might be an EMI.
+
+**Decided** (confirmed by the owner, 2026-12-17):
+
+| Question | Rule |
+|---|---|
+| Bill, due and EMI days 29 to 31 | Allowed; a shorter month uses its last day. If that puts the due date on the bill date, it is in the next month |
+| A card's opening balance | What was owed when the card was added. It counts as already billed, so it is part of "To pay now" from the first day, with the due date of the last bill before that day |
+| Due dates of loans to and from people | None, so there are no reminders for them |
 
 **Assumed, for the owner to confirm:**
 
 | Question | Built as |
 |---|---|
-| Bill, due and EMI days 29 to 31 | Allowed; a shorter month uses its last day. If that puts the due date on the bill date, it is in the next month |
-| A card's opening balance | What was owed when the card was added. It counts as already billed, so it is part of "To pay now" from the first day, with the due date of the last bill before that day |
-| The rest of an EMI and the card's limit | Not in the used limit: only the bank knows what it holds back. The screen says so |
 | Instalments paid before the EMI was added | Only counted; no transactions and no spending are made for them |
-| The instalment typed for a plan | Only fills in the amount field of the next payment, where it can be changed |
-| Due dates of loans to and from people | None: database version 4 has no field for them, so there are no reminders for them |
-| Recurring expenses | Always paid from the first account ("Cash"); Repeat is offered only there, because a rule has no account in version 4 |
+| The instalment typed for a plan | Fills in the amount field of the next payment, where it can be changed, and is used for the estimate of the limit |
 | Cash | Listed with the bank accounts. Until it has an opening balance it is shown in the default currency; no amount is converted |
 
 Columns of version 4 that nothing uses: `emi_plans.annual_interest_bps`, `emi_plans.auto_log_on_due`.

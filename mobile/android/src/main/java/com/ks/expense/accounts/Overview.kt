@@ -10,6 +10,7 @@ import com.ks.expense.ledger.CardStatus
 import com.ks.expense.ledger.CreditCard
 import com.ks.expense.ledger.CreditCardCycleEngine
 import com.ks.expense.ledger.EmiSchedule
+import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.LedgerEntry
 import com.ks.expense.reports.Total
 import java.time.Instant
@@ -56,6 +57,9 @@ data class Overview(
     /** The name of every account, closed ones too, as it is stored. */
     val everyAccount: List<AccountEntity> get() = accounts.map { it.account } + cards.map { it.account } + people.map { it.account }
 
+    /** The accounts that running EMIs are paid from. */
+    val emiAccounts: Set<String> get() = emis.filter { it.plan.status == EmiStatus.ACTIVE }.map { it.plan.sourceAccountId }.toSet()
+
     fun dueUpTo(day: LocalDate): List<DueItem> = due.filter { !it.date.isAfter(day) }
 
     private fun total(views: List<AccountView>, part: (Long) -> Long): List<Total> =
@@ -84,6 +88,7 @@ data class Overview(
                 AccountView(a, listOf(Total(a.currency, openings.getValue(BalanceKey(a.id, a.currency)))) + others.map { Total(it.key.currency, it.value) })
             }
             val metas = cards.associateBy { it.accountId }
+            val heldOn = plans.groupBy({ BalanceKey(it.sourceAccountId, it.currency) }, { it.limitHeldMinor }).mapValues { (_, held) -> held.fold(0L, Math::addExact) }
             val entriesOf = cardEntries.flatMap { e -> listOfNotNull(e.accountId, e.targetAccountId).map { it to e } }.groupBy({ it.first }, { it.second })
             val cardViews = views.filter { it.account.type == AccountType.CREDIT_CARD }.mapNotNull { v ->
                 val meta = metas[v.account.id] ?: return@mapNotNull null
@@ -95,6 +100,7 @@ data class Overview(
                     dueDay = meta.dueDay,
                     openingOwedMinor = Math.negateExact(v.account.openingBalanceMinor),
                     addedOn = Instant.ofEpochMilli(v.account.createdAtEpochMs).atZone(zone).toLocalDate(),
+                    emiHeldMinor = heldOn[BalanceKey(v.account.id, v.account.currency)] ?: 0,
                 )
                 CardView(
                     v.account,

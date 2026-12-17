@@ -138,6 +138,8 @@ fun MainScreen(
     val remindersOn by store.settings.reminders.collectAsState()
     val switchReminders = rememberReminderSwitch()
     val all = overview?.everyAccount.orEmpty()
+    val emiAccounts = overview?.emiAccounts.orEmpty()
+    val billDays = overview?.cards.orEmpty().associate { it.account.id to it.meta.statementDay }
     val names = Names(all.associateBy { it.id }, categories.associateBy { it.id })
 
     LaunchedEffect(openAdd) {
@@ -164,7 +166,7 @@ fun MainScreen(
     val page = pages.lastOrNull()
     places.SaveableStateProvider(page ?: tab) {
         when (page) {
-            is Page.Settings -> SettingsScreen(store, lock, notificationsAllowed, onBack = ::back)
+            is Page.Settings -> SettingsScreen(store, lock, notificationsAllowed, all, emiAccounts, onBack = ::back)
             is Page.Search -> SearchScreen(store, names, onOpen = openEntry, onBack = ::back)
             is Page.Account -> {
                 val view = overview?.let { o -> (o.accounts + o.people).firstOrNull { it.account.id == page.id } }
@@ -240,7 +242,7 @@ fun MainScreen(
         is Sheet.Add -> FormSheet(close) {
             EntryForm(null, s.start, all, categories, defaultCurrency, onSave = { entry, repeat ->
                 save { store.save(entry, repeat, zone) }
-            })
+            }, emiAccounts = emiAccounts, billDays = billDays)
         }
         is Sheet.Edit -> {
             val entry by produceState<TransactionEntity?>(null, s.entryId) { value = store.dao.transaction(s.entryId) ?: run { close(); null } }
@@ -248,7 +250,7 @@ fun MainScreen(
                 FormSheet(close) {
                     EntryForm(existing, EntryStart(listOf(existing.txType)), all, categories, defaultCurrency, onSave = { changed, _ ->
                         save { store.save(changed, null, zone) }
-                    }, onDelete = { asked = Asked.ENTRY })
+                    }, onDelete = { asked = Asked.ENTRY }, billDays = billDays)
                 }
             }
             if (asked == Asked.ENTRY) {
@@ -355,7 +357,7 @@ private fun AccountSheet(
         AccountActions(
             onClose = if (used || existing.isArchived) {
                 {
-                    change { store.dao.saveAccount(existing.copy(isArchived = !existing.isArchived), null) }
+                    change { store.dao.setArchived(existing, !existing.isArchived) }
                     close()
                 }
             } else {

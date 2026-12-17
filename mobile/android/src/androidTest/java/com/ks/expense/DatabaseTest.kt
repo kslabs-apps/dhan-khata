@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -202,5 +203,38 @@ class DatabaseTest {
         assertTrue(ledger.delete(id))
         assertTrue(dao.deleteAccount("card"))
         assertEquals(emptyList<Any>(), dao.allCards())
+    }
+
+    /** An answer stays only with the refund, the card and the bill it was given for. */
+    // issue: EM-015
+    @Test fun theAnswerAboutARefundsBillIsKeptOnlyWhereItFits() = runBlocking {
+        val dao = db.dao()
+        for ((id, day) in listOf("card" to 10, "same" to 10, "other" to 20)) {
+            dao.saveAccount(AccountEntity(id, id, AccountType.CREDIT_CARD, createdAtEpochMs = 1), CreditCardMetaEntity(id, 0, day, 29))
+        }
+        fun at(day: String) = LocalDate.parse(day).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val yes = LocalDate.parse("2026-12-10").toEpochDay()
+        val no = LocalDate.parse("2027-01-10").toEpochDay()
+        val refund = TransactionEntity(
+            id = "r", txType = TxType.CARD_REFUND, amountMinor = 400, accountId = "card", countsTowardSpend = false,
+            occurredAtMs = at("2026-12-15"), epochDay = 0, yearMonth = "", financialYear = "", createdAtEpochMs = 1, refundStatementDay = yes,
+        )
+        suspend fun kept(entry: TransactionEntity): Long? {
+            ledger.save(entry)
+            assertEquals(dao.transaction("r")!!.refundStatementDay, dao.cardEntries().first().singleOrNull()?.refundStatementDay)
+            return dao.transaction("r")!!.refundStatementDay
+        }
+        assertEquals(yes, kept(refund))
+        assertEquals(no, kept(refund.copy(refundStatementDay = no)))
+        assertNull(kept(refund.copy(refundStatementDay = null)))
+        assertEquals("another day, the same bill", yes, kept(refund.copy(occurredAtMs = at("2027-01-09"))))
+        assertNull("another bill", kept(refund.copy(occurredAtMs = at("2027-01-10"))))
+        assertNull("a card with another bill date", kept(refund.copy(accountId = "other")))
+        assertNull("another currency", kept(refund.copy(currency = "USD")))
+        assertNull("not a refund", kept(refund.copy(txType = TxType.EXPENSE, categoryId = 1)))
+        // The bill date changes: saved again, the old answer goes.
+        kept(refund)
+        dao.saveAccount(dao.account("card")!!, CreditCardMetaEntity("card", 0, 12, 29))
+        assertNull(kept(refund))
     }
 }

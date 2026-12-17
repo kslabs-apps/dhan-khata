@@ -166,27 +166,43 @@ fun rememberSaving(): Saving = rememberCoroutineScope().let { scope -> remember 
 @Composable
 fun SaveFailed(saving: Saving) {
     if (saving.failed) {
-        Text(
-            stringResource(R.string.save_failed),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.testTag("save-failed").semantics { liveRegion = LiveRegionMode.Polite },
-        )
+        ErrorLine(stringResource(R.string.save_failed), "save-failed")
     }
 }
 
-/** What is in a [FormSheet]. [onSave] is the write of [Saving.start]. */
+/** What went wrong, also read out when it appears. */
 @Composable
-fun Form(title: String, canSave: Boolean, onSave: suspend () -> Boolean, saveLabel: String = stringResource(R.string.common_save), content: @Composable ColumnScope.() -> Unit) {
+private fun ErrorLine(text: String, tag: String) = Text(
+    text,
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.error,
+    modifier = Modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite },
+)
+
+/**
+ * What is in a [FormSheet]. [onSave] is the write of [Saving.start]. While there is something [missing], Save only
+ * says what.
+ */
+@Composable
+fun Form(
+    title: String,
+    canSave: Boolean,
+    onSave: suspend () -> Boolean,
+    saveLabel: String = stringResource(R.string.common_save),
+    missing: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val saving = rememberSaving()
+    var saysMissing by rememberSaveable { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 16.dp).imePadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
-            Button(enabled = canSave, onClick = { saving.start(onSave) }) { Text(saveLabel) }
+            Button(enabled = canSave, onClick = { if (missing == null) saving.start(onSave) else saysMissing = true }) { Text(saveLabel) }
         }
+        if (saysMissing && missing != null) ErrorLine(missing, "missing")
         SaveFailed(saving)
         content()
     }

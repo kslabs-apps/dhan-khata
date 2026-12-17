@@ -18,6 +18,7 @@ internal data class Entry(
     override val targetAccountId: String? = null,
     override val epochDay: Long = 0,
     override val currency: String = "INR",
+    override val refundStatementDay: Long? = null,
 ) : LedgerEntry
 
 class LedgerTest {
