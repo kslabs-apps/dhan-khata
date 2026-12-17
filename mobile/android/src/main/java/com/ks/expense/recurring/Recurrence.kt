@@ -62,6 +62,7 @@ data class RuleEdit(
     val cycle: Cycle,
     val pickedDue: Long?,
     val active: Boolean,
+    val accountId: String,
     val pickedFrom: Long? = null,
 ) {
     /** Saved twice, or late: the rule has already added the picked date, which must not bring it back. */
@@ -75,7 +76,7 @@ data class RuleEdit(
         val next = if (active && !rule.active) Recurrence.rollForward(due, cycle, anchor, today) else due
         return rule.copy(
             amountMinor = amountMinor, categoryId = categoryId, note = note, cycle = cycle.key,
-            anchorDay = anchor, nextDue = next.toEpochDay(), active = active,
+            anchorDay = anchor, nextDue = next.toEpochDay(), active = active, accountId = accountId,
         )
     }
 }

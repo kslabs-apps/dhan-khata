@@ -80,7 +80,7 @@ data class EmiPlanEntity(
     val title: String,
     @ColumnInfo(name = "source_account_id") val sourceAccountId: String,
     val currency: String = "INR",
-    /** The loan, to read only; 0 when the person left it out. */
+    /** The loan; 0 when the person left it out. Only [limitHeldMinor] uses it. */
     @ColumnInfo(name = "principal_minor") val principalMinor: Long = 0,
     /** Not used: nothing is calculated from a rate. */
     @ColumnInfo(name = "annual_interest_bps") val annualInterestBps: Int = 0,
@@ -95,6 +95,20 @@ data class EmiPlanEntity(
     val status: EmiStatus = EmiStatus.ACTIVE,
 ) {
     val progress: EmiProgress get() = EmiProgress(paidMonths, totalMonths, debitDay, LocalDate.ofEpochDay(nextDueEpochDay), status)
+
+    /**
+     * What the bank holds back of a card's limit for the rest of this EMI, an estimate (specs/plan-v2.md section 3).
+     * The exact rest of the loan needs the bank's split of each instalment, which nobody typed. It is never more
+     * than the loan, nor more than the instalments still to come, so the smaller of the two is never too low. An
+     * instalment that is recorded is in the card's balance and not in here.
+     */
+    val limitHeldMinor: Long
+        get() {
+            if (status != EmiStatus.ACTIVE) return 0
+            val rest = emiAmountMinor.toBigInteger() * (totalMonths - paidMonths).toBigInteger()
+            val most = if (principalMinor > 0) principalMinor else Money.MAX_MINOR
+            return rest.min(most.toBigInteger()).toLong()
+        }
 
     fun at(p: EmiProgress): EmiPlanEntity = copy(paidMonths = p.paid, nextDueEpochDay = p.nextDue.toEpochDay(), status = p.status)
 
@@ -143,6 +157,7 @@ data class TransactionEntity(
     @ColumnInfo(name = "financial_year") val financialYear: String,
     val note: String? = null,
     @ColumnInfo(name = "created_at_epoch_ms") val createdAtEpochMs: Long,
+    @ColumnInfo(name = "refund_statement_day") override val refundStatementDay: Long? = null,
 ) : LedgerEntry
 
 /** One row of the balance query: what an account's transactions add up to in one currency. */
@@ -160,4 +175,5 @@ data class LedgerRow(
     @ColumnInfo(name = "account_id") override val accountId: String,
     @ColumnInfo(name = "target_account_id") override val targetAccountId: String?,
     @ColumnInfo(name = "epoch_day") override val epochDay: Long,
+    @ColumnInfo(name = "refund_statement_day") override val refundStatementDay: Long? = null,
 ) : LedgerEntry

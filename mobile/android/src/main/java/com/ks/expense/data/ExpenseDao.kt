@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import com.ks.expense.ledger.TxType
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
 import com.ks.expense.recurring.RuleEdit
@@ -82,6 +83,9 @@ abstract class ExpenseDao {
     @Query("SELECT * FROM credit_card_meta ORDER BY account_id")
     abstract suspend fun allCards(): List<CreditCardMetaEntity>
 
+    @Query("SELECT statement_day FROM credit_card_meta WHERE account_id = :accountId")
+    abstract suspend fun statementDay(accountId: String): Int?
+
     @Query("SELECT * FROM credit_card_meta")
     abstract fun cards(): Flow<List<CreditCardMetaEntity>>
 
@@ -97,9 +101,20 @@ abstract class ExpenseDao {
 
     @Query(
         "SELECT (SELECT COUNT(*) FROM transactions WHERE account_id = :id OR target_account_id = :id) + " +
-            "(SELECT COUNT(*) FROM emi_plans WHERE source_account_id = :id)",
+            "(SELECT COUNT(*) FROM emi_plans WHERE source_account_id = :id) + " +
+            "(SELECT COUNT(*) FROM recurring_rule WHERE account_id = :id)",
     )
     abstract suspend fun usesOfAccount(id: String): Int
+
+    @Query("UPDATE recurring_rule SET active = 0 WHERE account_id = :id")
+    protected abstract suspend fun pauseRulesOf(id: String)
+
+    /** Closes [account] or opens it again. Nothing is paid from a closed one, so its recurring expenses are paused and stay so. */
+    @Transaction
+    open suspend fun setArchived(account: AccountEntity, archived: Boolean) {
+        saveAccount(account.copy(isArchived = archived))
+        if (archived) pauseRulesOf(account.id)
+    }
 
     @Query("DELETE FROM accounts WHERE id = :id")
     protected abstract suspend fun deleteAccountRow(id: String)
@@ -162,7 +177,7 @@ abstract class ExpenseDao {
     /** Every transaction from or to a card, for its bills. */
     @Query(
         """
-        SELECT tx_type, amount_minor, currency, account_id, target_account_id, epoch_day FROM transactions
+        SELECT tx_type, amount_minor, currency, account_id, target_account_id, epoch_day, refund_statement_day FROM transactions
         WHERE account_id IN (SELECT account_id FROM credit_card_meta) OR target_account_id IN (SELECT account_id FROM credit_card_meta)
         """,
     )
@@ -286,6 +301,11 @@ abstract class ExpenseDao {
         var added = 0
         for (rule in dueRules(today.toEpochDay())) {
             val cycle = Cycle.parse(rule.cycle) ?: continue
+            // A restored file can hold an active one of a closed account: never booked there, nor to another account.
+            if (account(rule.accountId)?.takeIf { !it.isArchived && it.type in TxType.EXPENSE.accounts } == null) {
+                updateRule(rule.copy(active = false))
+                continue
+            }
             val (dates, next) = Recurrence.due(LocalDate.ofEpochDay(rule.nextDue), cycle, rule.anchorDay, today)
             dates.forEach { date ->
                 insertTransaction(
@@ -300,6 +320,7 @@ abstract class ExpenseDao {
                             createdAt = now,
                         ),
                         zone,
+                        rule.accountId,
                     ),
                 )
             }

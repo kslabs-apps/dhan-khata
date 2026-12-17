@@ -154,11 +154,10 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
 
     /**
      * Saves a new or changed transaction; a new expense with [repeat] also gets a recurring rule whose
-     * next date is one cycle later. Recurring expenses are paid from the default account, so only an
-     * expense from that one can repeat. Saved again, the same entry never gets a second rule.
+     * next date is one cycle later, paid from the same account. Saved again, the same entry never gets a second rule.
      */
     suspend fun save(entry: TransactionEntity, repeat: Cycle?, zone: ZoneId) {
-        require(repeat == null || (entry.txType == TxType.EXPENSE && entry.accountId == DefaultAccount.ID)) { "this cannot repeat" }
+        require(repeat == null || entry.txType == TxType.EXPENSE) { "this cannot repeat" }
         val rule = repeat?.let {
             val date = Months.localDate(entry.occurredAtMs, zone)
             RecurringRule(
@@ -171,12 +170,13 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
                 anchorDay = date.dayOfMonth,
                 nextDue = Recurrence.next(date, repeat, date.dayOfMonth).toEpochDay(),
                 createdAt = System.currentTimeMillis(),
+                accountId = entry.accountId,
             )
         }
         ledger.save(entry, rule)
     }
 
-    /** Recurring rules from ks-tv-launcher's subscriptions, each starting on its next date (never in the past). */
+    /** Recurring rules from ks-tv-launcher's subscriptions, each starting on its next date (never in the past) and paid from the default account until the person picks another. */
     suspend fun importSubscriptions(rows: List<SubscriptionCsv.Row>, categoryId: Long, today: LocalDate): Int {
         val now = System.currentTimeMillis()
         val rules = rows.map { row ->

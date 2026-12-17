@@ -95,7 +95,7 @@ private fun CardPanel(card: CardView, today: LocalDate, onClick: () -> Unit) {
     }
 }
 
-/** What is to be paid of a card and until when, what is not billed yet, and how much of the limit is used. */
+/** What is to be paid of a card and until when, what the next bill has so far, and how much of the limit is left. */
 @Composable
 internal fun CardNumbers(card: CardView, today: LocalDate, all: Boolean = false) {
     val s = card.status
@@ -113,14 +113,22 @@ internal fun CardNumbers(card: CardView, today: LocalDate, all: Boolean = false)
     } else {
         Quiet(stringResource(R.string.card_paid))
     }
-    Line(stringResource(R.string.card_unbilled), money(s.unbilledMinor, currency))
-    Line(stringResource(R.string.card_outstanding), money(s.totalOutstandingMinor, currency))
+    if (s.nextBillMinor >= 0) Line(stringResource(R.string.card_unbilled), money(s.nextBillMinor, currency))
+    else Line(stringResource(R.string.card_credit_next), money(-s.nextBillMinor, currency))
+    Line(stringResource(R.string.card_outstanding), money(s.balanceOwedMinor, currency))
+    if (all && s.billedUnpaidDueMinor > 0 && s.nextBillMinor < 0) Quiet(stringResource(R.string.card_credit_hint))
     card.otherOwed.forEach { Line(stringResource(R.string.card_outstanding), money(it.amountMinor, it.currency)) }
     val used = s.utilizationBps ?: return
     // Whole percent for reading only; the bar alone uses a fraction.
     ProgressBar(used / 10_000f, if (used >= 10_000) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, Modifier.padding(top = 8.dp))
     Quiet(stringResource(R.string.card_limit_used, (used / 100).toString(), money(card.meta.creditLimitMinor, currency)))
-    if (all) Quiet(stringResource(R.string.card_limit_hint))
+    val available = money(maxOf(0, s.availableMinor ?: 0), currency)
+    if (s.emiHeldMinor > 0) {
+        Line(stringResource(R.string.card_available_about), available)
+        if (all) Quiet(stringResource(R.string.card_emi_held, money(s.emiHeldMinor, currency)))
+    } else {
+        Line(stringResource(R.string.card_available), available)
+    }
 }
 
 /** One bank or cash account, card or person: where it stands, what can be recorded, and its entries. [days] is null until they are read. */

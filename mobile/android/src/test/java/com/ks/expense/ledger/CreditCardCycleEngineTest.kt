@@ -78,11 +78,166 @@ class CreditCardCycleEngineTest {
         assertEquals(listOf(0L, 0L, 0L), listOf(over.billedUnpaidDueMinor, over.totalOutstandingMinor, over.unbilledMinor))
     }
 
-    @Test fun refundsReduceWhatIsDue() {
-        val refund = Entry(TxType.CARD_REFUND, 400, "card", epochDay = day("2026-06-18").toEpochDay())
-        val s = status("2026-06-20", buy(1_000, "2026-06-10"), refund)
-        assertEquals(600L, s.billedUnpaidDueMinor)
-        assertEquals(600L, s.totalOutstandingMinor)
+    private fun refund(amount: Long, on: String) = Entry(TxType.CARD_REFUND, amount, "card", epochDay = day(on).toEpochDay())
+    private fun CardStatus.parts() = listOf(billedUnpaidDueMinor, nextBillMinor, balanceOwedMinor)
+
+    /** Owner, 2026-12-17: a refund after the statement is for the next bill, whether its purchase is billed or not. */
+    @Test fun aRefundAfterTheStatementOnlyReducesTheNextBill() {
+        val billed = buy(1_000, "2026-06-10")
+        assertEquals(listOf(1_000L, 300L, 1_300L), status("2026-06-20", billed, buy(700, "2026-06-16"), refund(400, "2026-06-18")).parts())
+        // More than the next bill has so far: the rest is its credit, and "to pay now" still stays.
+        assertEquals(listOf(1_000L, -400L, 600L), status("2026-06-20", billed, refund(400, "2026-06-18")).parts())
+        assertEquals(listOf(1_000L, -1_500L, -500L), status("2026-06-20", billed, refund(1_500, "2026-06-18")).parts())
+        // The next statement takes it off, also from what was not paid.
+        assertEquals(listOf(600L, 0L, 600L), status("2026-07-15", billed, refund(400, "2026-06-18")).parts())
+        // On the statement's day or before it, it is on that statement.
+        assertEquals(listOf(600L, 0L, 600L), status("2026-06-20", billed, refund(400, "2026-06-15")).parts())
+        // Paying the bill leaves the credit.
+        assertEquals(listOf(0L, -400L, -400L), status("2026-06-20", billed, refund(400, "2026-06-18"), pay(1_000, "2026-06-19")).parts())
+    }
+
+    @Test fun aRefundBetweenTwoStatementsIsOnTheSecond() {
+        val c = card.copy(dueDay = 14)
+        fun bills(today: String, vararg e: LedgerEntry) = CreditCardCycleEngine.status(c, e.toList(), day(today)).bills.map { it.amountMinor to it.due.toString() }
+        val entries = arrayOf(buy(1_000, "2026-05-10"), refund(400, "2026-05-20"), buy(500, "2026-06-10"))
+        assertEquals(listOf(1_000L to "2026-06-14"), bills("2026-06-14", *entries))
+        assertEquals(listOf(1_000L to "2026-06-14", 100L to "2026-07-14"), bills("2026-06-15", *entries))
+    }
+
+    /** A refund with the answer [yes] to "Is this purchase on your last bill?", as the form keeps it. */
+    private fun answered(amount: Long, on: String, yes: Boolean, statementDay: Int = 10) = refund(amount, on).let { r ->
+        CreditCardCycleEngine.answers(statementDay, r.epochDay).let { r.copy(refundStatementDay = if (yes) it.onLastBill else it.onNextBill) }
+    }
+
+    /** To pay now, the next bill, owed in all, on a card with its bill on the 10th and due on the 29th. */
+    private fun tenth(today: String, vararg e: LedgerEntry) = CreditCardCycleEngine.status(card.copy(statementDay = 10, dueDay = 29), e.toList(), day(today)).parts()
+
+    /** Owner, 2026-12-17: the refund of a purchase on the last bill lowers that bill at once, every other one the next. */
+    // issue: EM-015
+    @Test fun aRefundOfAPurchaseOnTheLastBillLowersThatBill() {
+        val bought = buy(10_000, "2026-12-08")
+        val yes = answered(4_000, "2026-12-15", yes = true)
+        assertEquals(listOf(6_000L, 0L, 6_000L), tenth("2026-12-15", bought, yes))
+        val paid = pay(6_000, "2026-12-16")
+        for (today in listOf("2026-12-16", "2026-12-29", "2026-12-30", "2027-01-09", "2027-01-10", "2027-02-10")) {
+            assertEquals(today, listOf(0L, 0L, 0L), tenth(today, bought, yes, paid))
+        }
+        // No, and no answer, stay what they were.
+        for (no in listOf(answered(4_000, "2026-12-15", yes = false), refund(4_000, "2026-12-15"))) {
+            assertEquals(listOf(10_000L, -4_000L, 6_000L), tenth("2026-12-15", bought, no))
+            assertEquals(listOf(4_000L, -4_000L, 0L), tenth("2026-12-29", bought, no, paid))
+            assertEquals(listOf(0L, 0L, 0L), tenth("2027-01-10", bought, no, paid))
+        }
+    }
+
+    // issue: EM-015
+    @Test fun aRefundOnTheLastBillInEveryStateOfThatBill() {
+        val bought = buy(10_000, "2026-12-08")
+        fun yes(amount: Long, on: String = "2026-12-15") = answered(amount, on, yes = true)
+        // Part-paid, before or after the refund.
+        assertEquals(listOf(3_000L, 0L, 3_000L), tenth("2026-12-15", bought, pay(3_000, "2026-12-12"), yes(4_000)))
+        assertEquals(listOf(3_000L, 0L, 3_000L), tenth("2026-12-20", bought, yes(4_000), pay(3_000, "2026-12-18")))
+        // More is paid than is left: the rest is for the next bill, also what was bought since then.
+        assertEquals(listOf(0L, -1_000L, -1_000L), tenth("2026-12-15", bought, pay(7_000, "2026-12-12"), yes(4_000)))
+        assertEquals(listOf(0L, -4_000L, -4_000L), tenth("2026-12-15", bought, pay(10_000, "2026-12-12"), yes(4_000)))
+        assertEquals(listOf(0L, -3_300L, -3_300L), tenth("2026-12-15", bought, pay(10_000, "2026-12-12"), yes(4_000), buy(700, "2026-12-14")))
+        // Larger than the bill.
+        assertEquals(listOf(0L, -2_000L, -2_000L), tenth("2026-12-15", bought, yes(12_000)))
+        // Two refunds, both or one of them on the bill.
+        assertEquals(listOf(5_000L, 0L, 5_000L), tenth("2026-12-18", bought, yes(4_000), yes(1_000, "2026-12-18")))
+        assertEquals(listOf(6_000L, -1_000L, 5_000L), tenth("2026-12-18", bought, yes(4_000), answered(1_000, "2026-12-18", yes = false)))
+        // After the due day of a bill that is not paid.
+        assertEquals(listOf(6_000L, 0L, 6_000L), tenth("2027-01-05", bought, yes(4_000, "2027-01-05")))
+        // Taken back: as if it was never there.
+        assertEquals(listOf(10_000L, 0L, 10_000L), tenth("2026-12-15", bought))
+    }
+
+    /** The next bill takes it off once, not again. */
+    // issue: EM-015
+    @Test fun aRefundOnTheLastBillNeverLowersALaterOneToo() {
+        val entries = arrayOf(buy(10_000, "2026-12-08"), answered(4_000, "2026-12-15", yes = true), buy(500, "2026-12-20"))
+        assertEquals(listOf(6_000L, 500L, 6_500L), tenth("2027-01-09", *entries))
+        assertEquals(listOf(6_500L, 0L, 6_500L), tenth("2027-01-10", *entries))
+        assertEquals(listOf(500L, 0L, 500L), tenth("2027-01-10", *entries, pay(6_000, "2026-12-16")))
+        assertEquals(listOf(6_500L, 0L, 6_500L), tenth("2027-02-10", *entries))
+        // While the old bill is still open, the refund is on that one and the new purchase on the new one.
+        val late = CreditCardCycleEngine.status(card.copy(statementDay = 10, dueDay = 9), entries.toList(), day("2027-01-10"))
+        assertEquals(listOf(6_000L to day("2027-01-09"), 500L to day("2027-02-09")), late.bills.map { it.amountMinor to it.due })
+    }
+
+    // issue: EM-015
+    @Test fun anAnswerThatDoesNotFitAnyMoreCountsAsNone() {
+        val bought = buy(10_000, "2026-12-08")
+        val yes = answered(4_000, "2026-12-15", yes = true)
+        // Moved to the time of another bill.
+        val moved = yes.copy(epochDay = day("2027-01-12").toEpochDay())
+        assertEquals(listOf(10_000L, -4_000L, 6_000L), tenth("2027-01-12", bought, moved))
+        // The bill date of the card was changed: the 10th is no bill of it any more.
+        val changed = CreditCardCycleEngine.status(card.copy(statementDay = 12, dueDay = 29), listOf(bought, yes), day("2026-12-16"))
+        assertEquals(listOf(10_000L, -4_000L, 6_000L), changed.parts())
+        // Not a refund, another currency.
+        assertEquals(listOf(10_000L, 300L, 10_300L), tenth("2026-12-16", bought, buy(300, "2026-12-15").copy(refundStatementDay = yes.refundStatementDay)))
+        assertEquals(listOf(10_000L, 0L, 10_000L), tenth("2026-12-16", bought, yes.copy(currency = "USD")))
+    }
+
+    /** Asked only after the last bill and before the next; the two answers are always two days around the refund. */
+    // issue: EM-015
+    @Test fun theQuestionIsOnlyAskedWhereItMatters() {
+        fun asks(on: String) = CreditCardCycleEngine.asksForBill(10, day(on), day("2026-12-20"))
+        assertEquals(
+            listOf(false, false, true, true, true, false, false),
+            listOf("2026-11-30", "2026-12-10", "2026-12-11", "2026-12-20", "2027-01-09", "2027-01-10", "2027-03-01").map(::asks),
+        )
+        for (statement in 1..31) for (n in 0L..800L) {
+            val on = day("2027-12-01").plusDays(n)
+            val answers = CreditCardCycleEngine.answers(statement, on.toEpochDay())
+            assertTrue("$statement $on", answers.onLastBill <= on.toEpochDay() && on.toEpochDay() < answers.onNextBill)
+            assertEquals("$statement $on", LocalDate.ofEpochDay(answers.onNextBill), CreditCardCycleEngine.lastClose(statement, LocalDate.ofEpochDay(answers.onNextBill)))
+            assertEquals("$statement $on", answers.onLastBill, CreditCardCycleEngine.lastClose(statement, LocalDate.ofEpochDay(answers.onNextBill - 1)).toEpochDay())
+        }
+    }
+
+    @Test fun theBillsAlwaysAddUpToTheBalance() {
+        val random = java.util.Random(7)
+        val from = day("2026-01-01")
+        repeat(3_000) { n ->
+            val c = card.copy(statementDay = 1 + random.nextInt(31), dueDay = 1 + random.nextInt(31), openingOwedMinor = random.nextInt(2_000) - 500L, addedOn = from)
+            val entries = List(random.nextInt(14)) {
+                val on = from.plusDays(random.nextInt(150).toLong()).toString()
+                val amount = 1L + random.nextInt(1_000)
+                when (random.nextInt(4)) { 0 -> pay(amount, on); 1 -> when (random.nextInt(4)) {
+                        0 -> refund(amount, on)
+                        // Also an answer from before the bill date was changed.
+                        1 -> answered(amount, on, random.nextBoolean(), 1 + random.nextInt(31))
+                        else -> answered(amount, on, random.nextBoolean(), c.statementDay)
+                    }
+                    else -> buy(amount, on) }
+            }
+            val today = from.plusDays(random.nextInt(160).toLong())
+            val s = CreditCardCycleEngine.status(c, entries, today)
+            val amountOff = 1L + random.nextInt(1_500)
+            assertEquals("$n", c.openingOwedMinor - Ledger.balances(emptyMap(), entries).getOrDefault(BalanceKey("card", "INR"), 0L), s.balanceOwedMinor)
+            assertEquals("$n", s.balanceOwedMinor, s.billedUnpaidDueMinor + s.nextBillMinor)
+            assertEquals("$n", s.billedUnpaidDueMinor, s.bills.sumOf { it.amountMinor })
+            val later = entries + refund(5_000, s.lastClose.plusDays(1).toString())
+            assertEquals("$n", s.bills, CreditCardCycleEngine.status(c, later, today).bills)
+            // On the last bill it lowers what is to pay by as much as there is, and never below zero.
+            val onBill = CreditCardCycleEngine.status(c, entries + answered(amountOff, s.lastClose.plusDays(1).toString(), yes = true, c.statementDay), today)
+            assertEquals("$n", maxOf(0, s.billedUnpaidDueMinor - amountOff), onBill.billedUnpaidDueMinor)
+            assertEquals("$n", s.balanceOwedMinor - amountOff, onBill.billedUnpaidDueMinor + onBill.nextBillMinor)
+        }
+    }
+
+    /** Owner, 2026-12-17: the rest of an EMI takes up the limit, but is not owed yet. */
+    @Test fun whatIsHeldForEmisOnlyTakesUpTheLimit() {
+        val s = CreditCardCycleEngine.status(card.copy(emiHeldMinor = 4_000_000), listOf(buy(1_000_000, "2026-06-10")), day("2026-06-20"))
+        assertEquals(listOf(1_000_000L, 0L, 1_000_000L), s.parts())
+        assertEquals(5_000_000L to 5_000L, s.availableMinor to s.utilizationBps)
+        val over = CreditCardCycleEngine.status(card.copy(creditLimitMinor = 100, emiHeldMinor = 150), emptyList(), day("2026-06-20"))
+        assertEquals(-50L to 15_000L, over.availableMinor to over.utilizationBps)
+        assertNull(CreditCardCycleEngine.status(card.copy(creditLimitMinor = 0, emiHeldMinor = 150), emptyList(), day("2026-06-20")).availableMinor)
+        // A credit on the card is not more limit.
+        assertEquals(card.creditLimitMinor, status("2026-06-20", refund(400, "2026-06-18")).availableMinor)
     }
 
     @Test fun otherCardsAccountsTypesAndCurrenciesDoNotCount() {

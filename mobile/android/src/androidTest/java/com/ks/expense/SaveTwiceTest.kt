@@ -73,7 +73,8 @@ class SaveTwiceTest {
     }
 
     private fun there(count: () -> Int) = compose.waitUntil(10_000) { count() > 0 }
-    private fun tap(id: Int) = res.getString(id).let { text ->
+    private fun tap(id: Int) = tap(res.getString(id))
+    private fun tap(text: String) {
         there { compose.onAllNodesWithText(text).fetchSemanticsNodes().size }
         compose.onNodeWithText(text).performClick()
     }
@@ -121,18 +122,21 @@ class SaveTwiceTest {
 
     // issue: EM-012
     @Test fun anExpenseThatRepeats() {
-        launch()
+        launch(listOf(bank))
         val add = res.getString(R.string.expense_add)
         there { compose.onAllNodesWithContentDescription(add).fetchSemanticsNodes().size }
         compose.onNodeWithContentDescription(add).performClick()
         type("amount", "649")
         tap(R.string.category_food)
+        compose.onNodeWithTag("slot-FROM").performScrollTo()
+        compose.onNodeWithText(res.getString(R.string.entry_from, res.getString(R.string.accounts_cash))).performClick()
+        tap("Savings")
         compose.onNodeWithText(res.getString(R.string.recurring_repeat, res.getString(R.string.recurring_none))).performScrollTo().performClick()
         tap(R.string.recurring_monthly)
         saveTwice("amount") { dao.allTransactions().isNotEmpty() }
         runBlocking {
             assertEquals(listOf(64_900L), dao.allTransactions().map { it.amountMinor })
-            assertEquals(listOf(64_900L to "monthly"), dao.allRecurringRules().map { it.amountMinor to it.cycle })
+            assertEquals(listOf(Triple(64_900L, "monthly", "bank")), dao.allRecurringRules().map { Triple(it.amountMinor, it.cycle, it.accountId) })
         }
     }
 

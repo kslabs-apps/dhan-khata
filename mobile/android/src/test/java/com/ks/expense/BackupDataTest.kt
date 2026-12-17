@@ -12,6 +12,7 @@ import com.ks.expense.data.RecurringRule
 import com.ks.expense.data.TransactionRepository
 import com.ks.expense.ledger.AccountType
 import com.ks.expense.ledger.TxType
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,5 +95,11 @@ class BackupDataTest {
             full.copy(transactions = listOf(bill.copy(targetAccountId = null))),
             full.copy(transactions = listOf(bill.copy(accountId = "card"))),
         ).forEach { assertFalse(it.toString(), it.isValid()) }
+    }
+
+    @Test fun aRecurringExpenseHasAnAccountItCanBePaidFrom() {
+        val ravi = AccountEntity("ravi", "Ravi", AccountType.PERSON_IOU, createdAtEpochMs = 1)
+        fun valid(accountId: String) = full.copy(accounts = listOf(cash, card, ravi), rules = listOf(rent.copy(accountId = accountId))).isValid()
+        assertEquals(listOf(true, true, false, false), listOf(DefaultAccount.ID, "card", "ravi", "gone").map(::valid))
     }
 }

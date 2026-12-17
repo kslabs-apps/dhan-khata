@@ -65,6 +65,7 @@ import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupPasswordDialog
 import com.ks.expense.backup.BackupRead
 import com.ks.expense.backup.NewBackupPasswordDialog
+import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Category
 import com.ks.expense.data.DefaultCategories
 import com.ks.expense.data.ExpenseStore
@@ -112,7 +113,15 @@ private val RELEASES_PAGE = "https://github.com/${REPO.owner}/${REPO.name}/relea
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boolean, onBack: () -> Unit) {
+fun SettingsScreen(
+    store: ExpenseStore,
+    lock: AppLock,
+    notificationsAllowed: Boolean,
+    /** All accounts, closed ones too, and those that running EMIs are paid from: for the recurring expenses. */
+    accounts: List<AccountEntity>,
+    emiAccounts: Set<String>,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -300,7 +309,7 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
                     modifier = Modifier.clickable { editingRule = rule.id }.padding(horizontal = 8.dp),
                     leadingContent = { Text(category?.icon ?: "", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) },
                     headlineContent = { Text(rule.note.ifBlank { category?.let { categoryLabel(it) } ?: "" }) },
-                    supportingContent = { Text(ruleSummary(rule)) },
+                    supportingContent = { Text(ruleSummary(rule, accounts.firstOrNull { it.id == rule.accountId })) },
                     trailingContent = { Text(money(rule.amountMinor, rule.currency)) },
                 )
             }
@@ -358,6 +367,8 @@ fun SettingsScreen(store: ExpenseStore, lock: AppLock, notificationsAllowed: Boo
         RecurringDialog(
             rule = rule,
             categories = categories,
+            accounts = accounts,
+            emiAccounts = emiAccounts,
             onSave = {
                 store.write { store.dao.editRule(rule.id, it, LocalDate.now()) }.also { saved -> if (saved) editingRule = null }
             },

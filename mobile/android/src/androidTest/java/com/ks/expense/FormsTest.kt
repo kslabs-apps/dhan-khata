@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -22,7 +24,9 @@ import com.ks.expense.data.EmiPlanEntity
 import com.ks.expense.data.RecurringRule
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.ledger.AccountType
+import com.ks.expense.ledger.CreditCardCycleEngine
 import com.ks.expense.ledger.TxType
+import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.RecurringDialog
 import com.ks.expense.recurring.RuleEdit
 import com.ks.expense.recurring.SharedSubscriptions
@@ -44,6 +48,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
+import java.time.ZoneId
 
 /** The forms by themselves, without the app's database. */
 @RunWith(AndroidJUnit4::class)
@@ -105,7 +110,7 @@ class FormsTest {
     @Test fun anOpenRuleFormDoesNotBringAnOldDateBack() {
         var live by mutableStateOf(rule)
         var edit: RuleEdit? = null
-        compose.setContent { RecurringDialog(live, listOf(food), onSave = { edit = it; true }, onDelete = {}, onDismiss = {}) }
+        compose.setContent { RecurringDialog(live, listOf(food), listOf(cash), emptySet(), onSave = { edit = it; true }, onDelete = {}, onDismiss = {}) }
         compose.waitForIdle()
         // The app came back and added December's expense while the form was open.
         val next = LocalDate.of(2027, 1, 17).toEpochDay()
@@ -155,7 +160,7 @@ class FormsTest {
                     "emi", "loan" -> EmiForm(plan, false, listOf(bank), LocalDate.of(2026, 12, 17), { error(never) })
                     "payment" -> EmiPaymentForm(plan, false, listOf(bank)) { _, _, _, _ -> error(never) }
                     "budget" -> BudgetDialog("Budget", "INR", 100, { error(never) }, {})
-                    "rule" -> RecurringDialog(rule, listOf(food), { error(never) }, {}, {})
+                    "rule" -> RecurringDialog(rule, listOf(food), listOf(cash), emptySet(), { error(never) }, {}, {})
                 }
             }
         }
@@ -175,4 +180,142 @@ class FormsTest {
     }
 
     private val plan = EmiPlanEntity("e", "Phone", "bank", emiAmountMinor = 100, totalMonths = 12, paidMonths = 1, debitDay = 5, nextDueEpochDay = 20_800)
+
+    private fun pick(from: String, to: String) {
+        compose.onNodeWithText(res.getString(R.string.entry_from, from)).performClick()
+        compose.onNodeWithText(to).performClick()
+    }
+
+    /** Cash, a bank account or a card; a closed one only while it is paused. */
+    @Test fun aRecurringExpenseMovesToAnotherAccount() {
+        var edit: RuleEdit? = null
+        val card = open.copy(currency = "USD")
+        compose.setContent {
+            RecurringDialog(rule.copy(accountId = "closed"), listOf(food), listOf(cash, bank, card, closed), setOf("open"), onSave = { edit = it; true }, onDelete = {}, onDismiss = {})
+        }
+        compose.onNodeWithText(res.getString(R.string.recurring_account_closed)).assertExists()
+        compose.onNodeWithText(res.getString(R.string.common_save)).assertIsNotEnabled()
+        pick("Closed card", "Open card")
+        compose.onNodeWithText(res.getString(R.string.recurring_other_currency, "USD", "INR")).assertExists()
+        compose.onNodeWithText(res.getString(R.string.recurring_emi_hint)).assertExists()
+        save()
+        compose.waitUntil { edit != null }
+        assertEquals("open" to "INR", edit!!.applyTo(rule, LocalDate.of(2026, 12, 17)).run { accountId to currency })
+    }
+
+    @Test fun anExpenseFromACardCanRepeat() {
+        var saved: Pair<TransactionEntity, Cycle?>? = null
+        compose.setContent {
+            EntryForm(null, EntryStart(listOf(TxType.EXPENSE), "open", 64_900), listOf(cash, open), listOf(food), "INR", { entry, cycle -> saved = entry to cycle; true }, emiAccounts = setOf("open"))
+        }
+        compose.onNodeWithText(res.getString(R.string.category_food)).performClick()
+        compose.onNodeWithText(res.getString(R.string.recurring_repeat, res.getString(R.string.recurring_none))).performClick()
+        compose.onNodeWithText(res.getString(R.string.recurring_monthly)).performClick()
+        compose.onNodeWithText(res.getString(R.string.recurring_emi_hint)).assertExists()
+        save()
+        compose.waitUntil { saved != null }
+        assertEquals("open" to Cycle.MONTHLY, saved!!.first.accountId to saved!!.second)
+    }
+
+    /** A purchase that is also entered on the card would count twice; only a card has that. */
+    @Test fun anEmiOnACardSaysThatThePurchaseMustNotBeEnteredToo() {
+        compose.setContent { EmiForm(null, false, listOf(bank, open), LocalDate.of(2026, 12, 17), { true }) }
+        compose.onNodeWithText(res.getString(R.string.emi_card_hint)).assertDoesNotExist()
+        pick("Savings", "Open card")
+        compose.onNodeWithText(res.getString(R.string.emi_card_hint)).assertExists()
+    }
+
+    // A card whose last bill was yesterday, whatever today is.
+    private val lastBill = LocalDate.now().minusDays(1)
+    private val billDays = mapOf("open" to lastBill.dayOfMonth, "closed" to lastBill.dayOfMonth)
+    private val answers = CreditCardCycleEngine.answers(lastBill.dayOfMonth, LocalDate.now().toEpochDay())
+    private val question = res.getString(R.string.refund_question)
+
+    private fun refund(day: LocalDate, answer: Long?, currency: String = "INR") = TransactionEntity(
+        id = "r", txType = TxType.CARD_REFUND, amountMinor = 400, currency = currency, accountId = "open", countsTowardSpend = true,
+        occurredAtMs = day.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), epochDay = day.toEpochDay(),
+        yearMonth = "", financialYear = "", createdAtEpochMs = 1, refundStatementDay = answer,
+    )
+
+    private fun entryForm(existing: TransactionEntity?, types: List<TxType> = listOf(TxType.CARD_REFUND), onSave: (TransactionEntity) -> Unit) = compose.setContent {
+        val other = open.copy(id = "closed", name = "Other card")
+        EntryForm(existing, EntryStart(types, "open", 400), listOf(cash, bank, open, other), listOf(food), "INR", { entry, _ -> onSave(entry); true }, billDays = billDays)
+    }
+
+    private fun choose(answer: Int) = compose.onNodeWithText(res.getString(answer)).performClick()
+
+    /** Nothing is chosen beforehand, and Save says what is missing instead of guessing. */
+    // issue: EM-015
+    @Test fun aRefundAfterTheLastBillAsksForTheBillOfItsPurchase() {
+        var saved: TransactionEntity? = null
+        entryForm(null) { saved = it }
+        compose.onNodeWithText(question).assertExists()
+        for (answer in listOf(R.string.refund_yes, R.string.refund_no)) compose.onNodeWithText(res.getString(answer)).assertIsNotSelected()
+        compose.onNodeWithTag("missing").assertDoesNotExist()
+        save()
+        compose.onNodeWithTag("missing").assertExists()
+        assertEquals(null, saved)
+        choose(R.string.refund_yes)
+        compose.onNodeWithTag("missing").assertDoesNotExist()
+        save()
+        compose.waitUntil { saved != null }
+        assertEquals(answers.onLastBill, saved!!.refundStatementDay)
+        assertEquals(lastBill.toEpochDay(), saved!!.refundStatementDay)
+    }
+
+    // issue: EM-015
+    @Test fun theAnswerDoesNotGoAlongToAnotherCard() {
+        var saved: TransactionEntity? = null
+        entryForm(refund(LocalDate.now(), answers.onLastBill)) { saved = it }
+        compose.onNodeWithText(res.getString(R.string.refund_yes)).assertIsSelected()
+        compose.onNodeWithText(res.getString(R.string.entry_card, "Open card")).performClick()
+        compose.onNodeWithText("Other card").performClick()
+        compose.onNodeWithText(res.getString(R.string.refund_yes)).assertIsNotSelected()
+        save()
+        compose.onNodeWithTag("missing").assertExists()
+        assertEquals(null, saved)
+        choose(R.string.refund_no)
+        save()
+        compose.waitUntil { saved != null }
+        assertEquals("closed" to answers.onNextBill, saved!!.accountId to saved!!.refundStatementDay)
+    }
+
+    // issue: EM-015
+    @Test fun anAnswerForAnotherBillDateIsAskedAgain() {
+        entryForm(refund(LocalDate.now(), answers.onLastBill - 2)) { error("saved without an answer") }
+        for (answer in listOf(R.string.refund_yes, R.string.refund_no)) compose.onNodeWithText(res.getString(answer)).assertIsNotSelected()
+        save()
+        compose.onNodeWithTag("missing").assertExists()
+    }
+
+    /** A refund on an older bill is not asked about, and keeps what was said about it. */
+    // issue: EM-015
+    @Test fun anOlderRefundIsNotAskedAboutAndKeepsItsAnswer() {
+        val day = lastBill.minusDays(3)
+        val yes = CreditCardCycleEngine.answers(lastBill.dayOfMonth, day.toEpochDay()).onLastBill
+        var saved: TransactionEntity? = null
+        entryForm(refund(day, yes)) { saved = it }
+        compose.onNodeWithText(question).assertDoesNotExist()
+        save()
+        compose.waitUntil { saved != null }
+        assertEquals(yes, saved!!.refundStatementDay)
+    }
+
+    // issue: EM-015
+    @Test fun onlyACardRefundInTheCardsCurrencyIsAskedAbout() {
+        var saved: TransactionEntity? = null
+        entryForm(refund(LocalDate.now(), answers.onLastBill, currency = "USD")) { saved = it }
+        compose.onNodeWithText(question).assertDoesNotExist()
+        save()
+        compose.waitUntil { saved != null }
+        assertEquals(null, saved!!.refundStatementDay)
+    }
+
+    // issue: EM-015
+    @Test fun anotherKindOfEntryHasNoQuestion() {
+        entryForm(null, listOf(TxType.EXPENSE, TxType.CARD_REFUND)) {}
+        compose.onNodeWithText(question).assertDoesNotExist()
+        compose.onNodeWithTag("type-CARD_REFUND").performClick()
+        compose.onNodeWithText(question).assertExists()
+    }
 }

@@ -4,6 +4,7 @@ import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Budget
 import com.ks.expense.data.Category
 import com.ks.expense.data.CreditCardMetaEntity
+import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.EmiPlanEntity
 import com.ks.expense.data.Expense
 import com.ks.expense.data.RecurringRule
@@ -20,7 +21,9 @@ object BackupJson {
 
     /**
      * 2 added budgets, 3 the default currency, 4 recurring expenses, 5 accounts, cards, EMIs and
-     * transactions of every type in place of expenses. Older files still read.
+     * transactions of every type in place of expenses, and the account of a recurring expense. Older files still
+     * read; a recurring expense without an account is paid from the default one, and a refund that does not say
+     * which bill its purchase is on counts by its date.
      */
     const val VERSION = 5
 
@@ -53,6 +56,7 @@ object BackupJson {
                 .put("accountId", it.accountId).putOrNull("targetAccountId", it.targetAccountId)
                 .putOrNull("categoryId", it.categoryId).putOrNull("emiPlanId", it.emiPlanId)
                 .putOrNull("note", it.note).put("occurredAt", it.occurredAtMs).put("createdAt", it.createdAtEpochMs)
+                .putOrNull("refundStatementDay", it.refundStatementDay)
         })
         .put("budgets", data.budgets.toJson {
             put("id", it.id).putOrNull("categoryId", it.categoryId).put("amountMinor", it.amountMinor).put("currency", it.currency)
@@ -60,7 +64,7 @@ object BackupJson {
         .put("recurring", data.rules.toJson {
             put("id", it.id).put("amountMinor", it.amountMinor).put("currency", it.currency).put("categoryId", it.categoryId)
                 .put("note", it.note).put("cycle", it.cycle).put("anchorDay", it.anchorDay).put("nextDue", it.nextDue)
-                .put("active", it.active).put("createdAt", it.createdAt)
+                .put("active", it.active).put("createdAt", it.createdAt).put("accountId", it.accountId)
         })
         .put("settings", JSONObject().putOrNull("defaultCurrency", data.defaultCurrency))
         .toString(1)
@@ -112,6 +116,7 @@ object BackupJson {
                         nextDue = strictLong("nextDue"),
                         active = getBoolean("active"),
                         createdAt = strictLong("createdAt"),
+                        accountId = if (has("accountId")) getString("accountId") else DefaultAccount.ID,
                     )
                 },
             )
@@ -158,6 +163,7 @@ object BackupJson {
         financialYear = "",
         note = stringOrNull("note"),
         createdAtEpochMs = strictLong("createdAt"),
+        refundStatementDay = if (isNull("refundStatementDay")) null else strictLong("refundStatementDay"),
     )
 
     private fun JSONObject.account() = AccountEntity(

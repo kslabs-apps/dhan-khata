@@ -53,6 +53,12 @@ interface LedgerEntry {
     val accountId: String
     val targetAccountId: String?
     val epochDay: Long
+
+    /**
+     * Only for a refund on a card, when the person said which bill its purchase is on: the day of that statement,
+     * either the last one on the refund's date or the next ([CreditCardCycleEngine.answers]). Null: not asked.
+     */
+    val refundStatementDay: Long?
 }
 
 /** A sum belongs to one account in one currency; currencies are never added together or converted. */

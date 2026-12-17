@@ -17,6 +17,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.ks.expense.R
 import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.EmiPlanEntity
+import com.ks.expense.ledger.AccountType
 import com.ks.expense.ledger.EmiSchedule
 import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.transactions.Money
@@ -84,6 +85,7 @@ fun EmiForm(
                 }
             }
         }
+        if (source.type == AccountType.CREDIT_CARD) Quiet(stringResource(R.string.emi_card_hint))
         if (running) {
             Stepper(
                 stringResource(R.string.emi_next, fullDate(LocalDate.ofEpochDay(next))),

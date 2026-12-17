@@ -15,6 +15,8 @@ data class CreditCard(
     val openingOwedMinor: Long = 0,
     /** The day the card was added: earlier bills than that day's have nothing of the opening balance. */
     val addedOn: LocalDate = LocalDate.ofEpochDay(0),
+    /** What the bank holds back of the limit for instalments still to come, an estimate that is never too low. */
+    val emiHeldMinor: Long = 0,
 )
 
 /** What a bill still needs, and its day. */
@@ -32,22 +34,39 @@ data class CardStatus(
     val dueDate: LocalDate,
     /** What is still to be paid of all statements so far, unpaid older ones included. */
     val billedUnpaidDueMinor: Long,
-    /** Everything owed on the card for what was already charged. */
-    val totalOutstandingMinor: Long,
-    /** Charged since the last statement. */
-    val unbilledMinor: Long,
-    /**
-     * Share of the limit that the charges use, in hundredths of a percent (10000 is all of it); null
-     * without a limit. What a bank holds back for the rest of an EMI only the bank knows, so it is not in it.
-     */
+    /** The card's balance as what is owed: everything charged less every payment and refund. Below zero: in credit. */
+    val balanceOwedMinor: Long,
+    /** Of the limit, held for instalments still to come ([CreditCard.emiHeldMinor]). They are not owed yet. */
+    val emiHeldMinor: Long,
+    /** The limit less what is owed and held, below zero over the limit; null without a limit. */
+    val availableMinor: Long?,
+    /** Share of the limit that is owed or held, in hundredths of a percent (10000 is all of it); null without a limit. */
     val utilizationBps: Long?,
-)
+) {
+    /**
+     * What the next bill has so far: the charges since the last statement, less the refunds since then. Below
+     * zero it starts with a credit. Together with [billedUnpaidDueMinor] it is always [balanceOwedMinor].
+     */
+    val nextBillMinor: Long get() = balanceOwedMinor - billedUnpaidDueMinor
+
+    /** Owed on the card; a credit is nothing owed. */
+    val totalOutstandingMinor: Long get() = maxOf(0, balanceOwedMinor)
+    val unbilledMinor: Long get() = maxOf(0, nextBillMinor)
+}
+
+/** The statement days that say "yes, on the last bill" and "no" for one refund; they are never the same. */
+data class RefundAnswers(val onLastBill: Long, val onNextBill: Long) {
+    operator fun contains(day: Long): Boolean = day == onLastBill || day == onNextBill
+}
 
 /** Statement and due dates, and what is owed on a card (specs/plan-v2.md section 3). Whole numbers only. */
 object CreditCardCycleEngine {
     private val CHARGES = setOf(TxType.EXPENSE, TxType.EMI_PAYMENT)
 
-    /** [entries] may hold any transactions: only this card's in its own currency count. */
+    /**
+     * A refund belongs to the statement its date falls in, like a charge, so one after the last statement does not
+     * make "to pay now" smaller. Only when the person said that its purchase is on that statement does it count there. [entries] may hold any transactions: only this card's in its own currency count.
+     */
     fun status(card: CreditCard, entries: Iterable<LedgerEntry>, today: LocalDate): CardStatus {
         val close = lastClose(card.statementDay, today)
         // This bill can be due on the next bill's day or the day before it, so it has to stay after that day.
@@ -58,17 +77,18 @@ object CreditCardCycleEngine {
         var paid = 0L
         for (e in entries) {
             if (e.currency != card.currency) continue
-            if (e.accountId == card.accountId && e.txType in CHARGES) {
-                charged = Math.addExact(charged, e.amountMinor)
-                if (e.epochDay <= close.toEpochDay()) chargedToClose = Math.addExact(chargedToClose, e.amountMinor)
-                if (e.epochDay <= closeBefore.toEpochDay()) chargedBefore = Math.addExact(chargedBefore, e.amountMinor)
+            if (e.accountId == card.accountId && (e.txType in CHARGES || e.txType == TxType.CARD_REFUND)) {
+                val amount = if (e.txType == TxType.CARD_REFUND) Math.negateExact(e.amountMinor) else e.amountMinor
+                charged = Math.addExact(charged, amount)
+                val on = countsOn(e, card.statementDay)
+                if (on <= close.toEpochDay()) chargedToClose = Math.addExact(chargedToClose, amount)
+                if (on <= closeBefore.toEpochDay()) chargedBefore = Math.addExact(chargedBefore, amount)
             }
-            val credit = (e.accountId == card.accountId && e.txType == TxType.CARD_REFUND) ||
-                (e.targetAccountId == card.accountId && e.txType == TxType.CARD_BILL)
-            if (credit) paid = Math.addExact(paid, e.amountMinor)
+            if (e.targetAccountId == card.accountId && e.txType == TxType.CARD_BILL) paid = Math.addExact(paid, e.amountMinor)
         }
         val due = maxOf(0, chargedToClose - paid)
-        val outstanding = maxOf(0, charged - paid)
+        val owed = charged - paid
+        val used = Math.addExact(maxOf(0, owed), card.emiHeldMinor)
         val dueBefore = (chargedBefore - paid).coerceIn(0, due)
         val lastDue = dueDate(close, card.statementDay, card.dueDay)
         val bills = listOf(CardBill(dueBefore, dueDate(closeBefore, card.statementDay, card.dueDay)), CardBill(due - dueBefore, lastDue))
@@ -80,15 +100,44 @@ object CreditCardCycleEngine {
             bills = bills,
             dueDate = bills.firstOrNull()?.due ?: lastDue,
             billedUnpaidDueMinor = due,
-            totalOutstandingMinor = outstanding,
-            unbilledMinor = maxOf(0, outstanding - due),
+            balanceOwedMinor = owed,
+            emiHeldMinor = card.emiHeldMinor,
+            availableMinor = if (card.creditLimitMinor <= 0) null else card.creditLimitMinor - used,
             utilizationBps = if (card.creditLimitMinor <= 0) {
                 null
             } else {
-                BigInteger.valueOf(outstanding).multiply(BigInteger.valueOf(10_000))
+                BigInteger.valueOf(used).multiply(BigInteger.valueOf(10_000))
                     .divide(BigInteger.valueOf(card.creditLimitMinor)).longValueExact()
             },
         )
+    }
+
+    /**
+     * The day that decides which statements [entry] is on. An answer that does not fit the refund's date and the
+     * card's bill date any more (one of them was changed) is none: the refund counts by its date.
+     */
+    private fun countsOn(entry: LedgerEntry, statementDay: Int): Long {
+        val answer = entry.refundStatementDay
+        if (entry.txType != TxType.CARD_REFUND || answer == null) return entry.epochDay
+        return if (answer == answers(statementDay, entry.epochDay).onLastBill) answer else entry.epochDay
+    }
+
+    /** The two answers there are for a refund on [epochDay], as they are kept in [LedgerEntry.refundStatementDay]. */
+    fun answers(statementDay: Int, epochDay: Long): RefundAnswers = LocalDate.ofEpochDay(epochDay).let {
+        RefundAnswers(onLastBill = lastClose(statementDay, it).toEpochDay(), onNextBill = nextClose(statementDay, it).toEpochDay())
+    }
+
+    /**
+     * Whether it matters which bill the purchase of a refund on [date] is on: after the last statement and before the
+     * next. An older refund is on a statement already, and for a later one there is no last bill yet.
+     */
+    fun asksForBill(statementDay: Int, date: LocalDate, today: LocalDate): Boolean =
+        lastClose(statementDay, today).let { date.isAfter(it) && lastClose(statementDay, date) == it }
+
+    /** The first statement day after [day]. */
+    private fun nextClose(statementDay: Int, day: LocalDate): LocalDate {
+        val thisMonth = YearMonth.from(day).day(statementDay)
+        return if (thisMonth.isAfter(day)) thisMonth else YearMonth.from(day).plusMonths(1).day(statementDay)
     }
 
     /** The newest statement day that is not after [today]. A day the month does not have is its last day. */
