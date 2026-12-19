@@ -73,6 +73,7 @@ import com.ks.utility.selftest.Box
 import com.ks.utility.selftest.LayoutAudit
 import com.ks.utility.selftest.SelfTestResult
 import com.ks.utility.theme.ThemeMode
+import com.ks.utility.appupdate.ui.UpdateTags
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -168,6 +169,7 @@ class KsSelfTestSuite {
         }
         try {
             step("permissions.offline", ::permissions)
+            step("updates.store-page", ::updates)
             step("add.three-taps", ::quickAdd)
             step("accounts.bank", ::bankAccount)
             step("accounts.card-bill", ::cardBill)
@@ -234,6 +236,23 @@ class KsSelfTestSuite {
         )
         launch()
         assertFalse("reminders are off until they are turned on", app.settings.reminders.value)
+    }
+
+    /** D67: the app looks for nothing itself; "Check for updates" opens its place on the KS Labs page in the browser. */
+    private fun updates() {
+        val browser = OpenedPage()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.addMonitor(browser)
+        try {
+            launch()
+            tapNamed(R.string.common_settings)
+            tap(UpdateTags.CHECK)
+            waitFor("the store page") { browser.url != null }
+            assertEquals("https://kslabs-apps.github.io/#dhan-khata", browser.url)
+            assertFalse("no automatic check", shown(hasTestTag(UpdateTags.AUTOMATIC)))
+        } finally {
+            instrumentation.removeMonitor(browser)
+        }
     }
 
     private fun quickAdd() {

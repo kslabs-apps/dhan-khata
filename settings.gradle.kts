@@ -30,3 +30,5 @@ includeBuild("ks-utility/kotlin")
 includeBuild("ks-utility/kotlin/file-engine-android")
 // The shared app lock, an Android library (com.ks:utility-applock-android).
 includeBuild("ks-utility/kotlin/utility-applock-android")
+// The shared "Updates" section of Settings, in its form for an app that never goes online (com.ks:utility-app-update-ui).
+includeBuild("ks-utility/kotlin/utility-app-update-ui")

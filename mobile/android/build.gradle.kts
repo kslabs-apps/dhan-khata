@@ -46,7 +46,7 @@ android {
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The GitHub builds link to the releases page; the Google Play build does not (specs/google-play.md).
-        buildConfigField("boolean", "RELEASES_LINK", "true")
+        buildConfigField("boolean", "STORE_LINK", "true")
         manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 
@@ -81,11 +81,11 @@ android {
             }
         }
         // The Google Play build (the release workflow's AAB, play-build-type): the release build
-        // without the link to GitHub releases, because Play updates the app itself.
+        // without the link to the KS Labs page, because Play updates the app itself.
         create("play") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
-            buildConfigField("boolean", "RELEASES_LINK", "false")
+            buildConfigField("boolean", "STORE_LINK", "false")
         }
     }
 
@@ -141,6 +141,7 @@ dependencies {
     // Generic utilities shared across KS-Suite apps (git submodule ks-utility/).
     implementation(libs.ks.utility)
     implementation(libs.ks.utility.applock) // the app lock; brings AndroidX Biometric
+    implementation(libs.ks.utility.app.update.ui) // only its offline section: no request, no permission
     // Only its encryption (com.ks.utility.file.crypto). The archive libraries its file viewers use stay out.
     implementation(libs.ks.file.engine.android) {
         exclude(group = "org.apache.commons", module = "commons-compress")

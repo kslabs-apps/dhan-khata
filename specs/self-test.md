@@ -18,6 +18,7 @@ tags: [self-test, testing, dev, release]
 | Step | Checks |
 |---|---|
 | `permissions.offline` | Only the notification, start-up and biometric permissions; reminders off at first |
+| `updates.store-page` | **Check for updates** in Settings opens the app's place on the KS Labs page in the browser; no automatic check |
 | `add.three-taps` | An expense from + to Save |
 | `accounts.bank`, `accounts.card-bill`, `people.iou` | Balances; a card's bill with its opening balance, paid without counting as spending; lent, repaid and written off |
 | `emi.exact-amounts` | Every amount as typed, the closing amount, and which payments can be taken back |
