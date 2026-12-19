@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -89,23 +88,17 @@ import com.ks.expense.ui.SaveFailed
 import com.ks.expense.ui.money
 import com.ks.expense.ui.rememberSaving
 import com.ks.utility.applock.wipe
-import com.ks.utility.appupdate.AppUpdate
-import com.ks.utility.appupdate.GitHubRepo
+import com.ks.utility.appupdate.ui.OfflineUpdatesSection
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
 
-private val REPO = GitHubRepo.parse("kslabs-apps/dhan-khata")!!
-
 /** No type is registered for `.ksbackup`; with this one the file keeps the name it is given. */
 private const val BACKUP_TYPE = "application/octet-stream"
 
-/**
- * The releases list, newest first. Not `releases/latest`: Android releases have their own
- * `android-v…` tags and are not marked latest (specs/app-updates.md).
- */
-private val RELEASES_PAGE = "https://github.com/${REPO.owner}/${REPO.name}/releases"
+/** Where a new version is: this app's place on the KS Labs page. */
+internal const val STORE_PAGE = "https://kslabs-apps.github.io/#dhan-khata"
 
 /**
  * Settings: language, appearance, reminders, currency, categories, your data (export, back up, restore) and
@@ -337,28 +330,24 @@ fun SettingsScreen(
                 }
             }
 
-            item { Section(stringResource(R.string.common_app_update_section)) }
-            item {
-                val version = BuildConfig.VERSION_NAME
-                Column(Modifier.padding(horizontal = 24.dp)) {
-                    Text(
-                        if (AppUpdate.isDevVersion(version)) stringResource(R.string.common_app_update_dev)
-                        else stringResource(R.string.common_app_update_current, version),
+            if (BuildConfig.STORE_LINK) {
+                item {
+                    OfflineUpdatesSection(
+                        BuildConfig.VERSION_NAME, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp),
+                        onOpenStore = {
+                            // The browser opens the page; the app itself sends nothing.
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, STORE_PAGE.toUri()))
+                            } catch (_: ActivityNotFoundException) {
+                                scope.launch { snackbar.showSnackbar(resources.getString(R.string.common_error_generic)) }
+                            }
+                        },
                     )
-                    // The Google Play build has no link: Play updates the app.
-                    if (BuildConfig.RELEASES_LINK) {
-                        OutlinedButton(
-                            onClick = {
-                                try {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, RELEASES_PAGE.toUri()))
-                                } catch (_: ActivityNotFoundException) {
-                                    scope.launch { snackbar.showSnackbar(resources.getString(R.string.common_error_generic)) }
-                                }
-                            },
-                            modifier = Modifier.padding(top = 8.dp),
-                        ) { Text(stringResource(R.string.common_app_update_get_button)) }
-                    }
                 }
+            } else {
+                // The Google Play build has no link: Play updates the app.
+                item { Section(stringResource(R.string.common_app_update_section)) }
+                item { Text(stringResource(R.string.common_app_update_current, BuildConfig.VERSION_NAME), Modifier.padding(horizontal = 24.dp)) }
             }
         }
     }

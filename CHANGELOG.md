@@ -19,4 +19,5 @@
 - Turning the phone while something is being saved never adds it twice.
 - A recurring expense that was paused goes on from today, without adding what it skipped, and changing one never adds an expense twice.
 - When the phone's storage is full, a form stays open with what you typed and says that it was not saved.
+- **Check for updates** in Settings opens the app's page on KS Labs in your browser. The app itself still never goes online.
 - The app is now called Dhan Khata. Everything from version 0.5 stays: your expenses are under "Cash".

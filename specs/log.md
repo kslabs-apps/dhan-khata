@@ -1,3 +1,7 @@
+# 2026-12-19
+
+* **Update**: [App updates](app-updates.md): Settings has the suite's shared "Updates" section in its offline form (ks-utility `v0.33.0`, `com.ks:utility-app-update-ui`); **Check for updates** opens the app's place on the KS Labs page in the browser. Still no network permission. Self-test step `updates.store-page`.
+
 # 2026-12-17
 
 * **Update**: [Build plan v2](plan-v2.md) section 3: the refund form asks "Is this purchase on your last bill?" (owner). Yes lowers that bill at once, No only the next one; no answer counts as No. Database version 4, never released, got `transactions.refund_statement_day` in place, and the backup's version 5 `refundStatementDay`. The EMI form warns against entering the purchase on the card too.

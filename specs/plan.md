@@ -60,7 +60,7 @@ Three screens, no navigation library (one state value picks the screen):
 
 ## App updates
 
-As [App updates](app-updates.md) says: Settings shows "This is version X" and **Get the new version**, which opens the releases page in the browser. No update check, so no `INTERNET` permission. The ks-utility check is left out (owner decision 1).
+As [App updates](app-updates.md) says: Settings shows the version and **Check for updates**, which opens the KS Labs page in the browser. No update check, so no `INTERNET` permission. The ks-utility check is left out (owner decision 1).
 
 ## Build layout
 
