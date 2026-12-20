@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
+
+## [0.7.0] - 2026-12-20
+
+- **Check for updates** in Settings opens the app's page on KS Labs in your browser. The app itself still never goes online.
+
+## [0.6.0] - 2026-12-17
 
 - **Accounts.** Bank accounts and cash with their balance, and credit cards apart from them, each with its opening balance, bill date, due date and limit. A card shows what is to pay now, what is not billed yet and what is owed in all. Paying the bill is never counted as spending a second time.
 - A card refund after the last bill asks whether its purchase is on that bill. Yes lowers what is to pay now, No lowers the next bill. What is left of it is shown as a credit on the next bill.
@@ -19,5 +25,4 @@
 - Turning the phone while something is being saved never adds it twice.
 - A recurring expense that was paused goes on from today, without adding what it skipped, and changing one never adds an expense twice.
 - When the phone's storage is full, a form stays open with what you typed and says that it was not saved.
-- **Check for updates** in Settings opens the app's page on KS Labs in your browser. The app itself still never goes online.
 - The app is now called Dhan Khata. Everything from version 0.5 stays: your expenses are under "Cash".
