@@ -21,7 +21,11 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ks-expense-manager"
+// The phone app, and the desktop apps (D73): shared/core is plain Kotlin used by all three, shared/desktop
+// the interface and lock both desktop apps use, and desktop/mac and desktop/windows their entry points.
 include(":mobile:android")
+include(":shared:core", ":shared:desktop")
+include(":desktop:mac", ":desktop:windows")
 
 // Shared generic utilities (git submodule). Gradle builds it from source and substitutes it
 // for the "com.ks:utility" dependency, so that dependency has no version.
