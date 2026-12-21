@@ -49,7 +49,11 @@ fun runKhata() {
                     .pointerInput(Unit) {
                         awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); activity++ } }
                     },
-            ) { DesktopRoot(lock, settings, activity, locks) }
+            ) {
+                DesktopRoot(lock, settings, activity, locks) { key, text ->
+                    KhataHomeForKey(dir.resolve("data.db"), key, text)
+                }
+            }
         }
     }
 }

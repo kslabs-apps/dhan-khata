@@ -37,17 +37,3 @@ internal object Seal {
             updateAAD(purpose.toByteArray())
         }
 }
-
-/**
- * The app's data, encrypted at rest in one file under the data key the lock gives out. The desktop
- * stand-in for SQLCipher until the owner approves a desktop database (specs/desktop.md).
- */
-class EncryptedStore(private val file: Path, private val dataKey: ByteArray) {
-    fun read(): ByteArray? = if (Files.exists(file)) Seal.open(dataKey, PURPOSE, Files.readAllBytes(file)) else null
-
-    fun write(plain: ByteArray) = writeAtomically(file, Seal.seal(dataKey, PURPOSE, plain))
-
-    private companion object {
-        const val PURPOSE = "data"
-    }
-}

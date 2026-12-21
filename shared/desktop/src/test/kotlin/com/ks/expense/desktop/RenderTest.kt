@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
+import java.time.LocalDate
 import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
@@ -40,5 +41,35 @@ class RenderTest {
         onNodeWithText("हिंदी").performClick()
         onNodeWithText("सेटिंग").assertIsDisplayed()
         check(settings.language == "hi" && settings.theme.storedValue == "dark")
+    }
+
+    @Test
+    fun duplicateWarningShowsSaveAnywayAndExchangeShowsScopeHint() = runComposeUiTest {
+        val store = KhataStore(RecordDatabase(dir.resolve("khata.db"), AesGcmRecordCipher(ByteArray(32) { 3 })))
+        try {
+            val cash = store.accounts().single()
+            store.saveTransaction(
+                LedgerTransaction(
+                    id = "seed",
+                    type = EntryType.EXPENSE,
+                    amountMinor = 10_000L,
+                    accountId = cash.id,
+                    category = "Food",
+                    dateEpochDay = LocalDate.now().toEpochDay(),
+                    note = "Coffee",
+                ),
+            )
+            setContent { KhataHome(store, Texts.translator("en")) }
+            onNodeWithTag("addTx").performClick()
+            onNodeWithTag("txAmount").performTextInput("100.00")
+            onNodeWithTag("txNote").performTextInput("coffee")
+            onNodeWithTag("saveTx").performClick()
+            onNodeWithTag("duplicateTxWarning").assertIsDisplayed()
+            onNodeWithText("Save anyway").assertIsDisplayed()
+            onNodeWithTag("tabExchange").performClick()
+            onNodeWithTag("importScopeHint").assertIsDisplayed()
+        } finally {
+            store.close()
+        }
     }
 }

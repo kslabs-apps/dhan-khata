@@ -30,7 +30,7 @@ compose.desktop {
             packageName = appName
             packageVersion = installerVersion
             vendor = "KS-Suite"
-            modules("java.desktop", "jdk.unsupported")
+            modules("java.desktop", "java.sql", "jdk.unsupported")
             windows {
                 iconFile.set(project.file("packaging/icon.ico"))
                 menu = true

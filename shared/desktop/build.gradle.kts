@@ -34,6 +34,7 @@ dependencies {
     api(libs.compose.mp.material3)
     api(libs.kotlinx.coroutines.core)
     implementation(libs.ks.utility.lang)
+    implementation(libs.sqlite.jdbc)
     api(libs.ks.utility.theme)
 
     testImplementation(libs.junit)

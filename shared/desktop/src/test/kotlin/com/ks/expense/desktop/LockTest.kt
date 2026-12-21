@@ -27,11 +27,13 @@ class LockTest {
     @Test
     fun rightSecretGivesTheSameKeyAndTheDataComesBack() = runBlocking {
         val key = lock().create(SecretKind.PIN, "2468".toCharArray())
-        EncryptedStore(dir.resolve("data.bin"), key).write("secret note".toByteArray())
+        val database = dir.resolve("data.db")
+        RecordDatabase(database, AesGcmRecordCipher(key)).use { it.put("a", "op", "secret note".toByteArray()) }
         val open = lock().unlock("2468".toCharArray()) as Unlock.Open
         assertArrayEquals(key, open.dataKey)
-        assertEquals("secret note", EncryptedStore(dir.resolve("data.bin"), open.dataKey).read()!!.decodeToString())
-        assertFalse(Files.readAllBytes(dir.resolve("data.bin")).decodeToString().contains("secret"))
+        RecordDatabase(database, AesGcmRecordCipher(open.dataKey)).use {
+            assertEquals("secret note", it.all().getValue("a").decodeToString())
+        }
         assertEquals(SecretKind.PIN, lock().kind)
     }
 

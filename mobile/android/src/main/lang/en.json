@@ -324,7 +324,7 @@
     "other": "{count} instalments are not recorded as paid"
   },
   "data.import": "Import",
-  "data.importHint": "Adds what is new from a CSV, JSON or backup file. Nothing is changed or removed.",
+  "data.importHint": "CSV or JSON imports transactions and their accounts, cards, and categories. A .ksbackup restore brings back budgets, EMIs, and repeating expenses. Nothing existing is changed or removed on import.",
   "data.importTitle": "Add from this file?",
   "data.importNew": "New: {count}",
   "data.importDuplicates": "Already here, skipped: {count}",

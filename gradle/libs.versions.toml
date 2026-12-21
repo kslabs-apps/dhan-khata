@@ -61,6 +61,8 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 ks-utility-lang = { module = "com.ks:utility-lang" }
 ks-utility-theme = { module = "com.ks:utility-theme" }
 
+# Desktop database (Apache-2.0, owner-approved 2026-12-22): holds only records this app has already sealed.
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version = "3.55.0.0" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxJunit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
