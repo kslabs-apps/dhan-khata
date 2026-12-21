@@ -15,6 +15,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -98,6 +99,9 @@ fun EntryForm(
     emiAccounts: Set<String> = emptySet(),
     /** The bill date of every card, by account. */
     billDays: Map<String, Int> = emptyMap(),
+    /** Whether another entry has this day, amount, account and note (D73, layer 3). */
+    sameDay: suspend (id: String, epochDay: Long, amountMinor: Long, currency: String, accountId: String, note: String) -> Boolean =
+        { _, _, _, _, _, _ -> false },
 ) {
     val zone = ZoneId.systemDefault()
     val key = existing?.id.orEmpty()
@@ -163,7 +167,15 @@ fun EntryForm(
     val focus = remember { FocusRequester() }
     val haptics = LocalHapticFeedback.current
 
+    // A soft warning for a new entry only: it can be saved anyway.
+    val repeated by produceState(false, existing, amount, currency, account?.id, note, dateText) {
+        value = existing == null && amount != null && account != null &&
+            sameDay(newId, date.toEpochDay(), amount, currency, account.id, note.trim())
+    }
+
     Form(
+        saveLabel = stringResource(if (repeated) R.string.entry_save_anyway else R.string.common_save),
+        warning = if (repeated) stringResource(R.string.entry_same_day) else null,
         title = stringResource(if (existing != null) R.string.entry_edit else if (start.types.size == 1) type.label() else R.string.entry_add),
         canSave = ready,
         missing = if (asksForBill && fitting == null) stringResource(R.string.refund_missing) else null,

@@ -43,12 +43,39 @@ class MigrationTest {
         InstrumentationRegistry.getInstrumentation().targetContext.deleteDatabase(name)
     }
 
+    @Test fun version4To5GivesEveryRecordItsOwnSyncId() {
+        helper.createDatabase(name, 4).use { db ->
+            db.execSQL("INSERT INTO category (id, builtin_key, name, icon, hidden, sort) VALUES (1, 'food', NULL, 'x', 0, 0)")
+            db.execSQL("INSERT INTO accounts VALUES ('cash_default', 'Cash', 'CASH', 'INR', 0, NULL, 0, 1)")
+            listOf("a", "b").forEach {
+                db.execSQL("INSERT INTO transactions VALUES ('$it', 'EXPENSE', 500, 'INR', 'cash_default', NULL, 1, NULL, 1, 10, 0, '1970-01', 'FY1969-70', 'Tea', 10, NULL)")
+            }
+        }
+        helper.runMigrationsAndValidate(name, 5, true, ExpenseDatabase.MIGRATION_4_5).use { db ->
+            db.query("SELECT COUNT(*), COUNT(DISTINCT sync_id) FROM sync_ids").use { c ->
+                c.moveToFirst()
+                assertEquals(4, c.getInt(0))
+                assertEquals(4, c.getInt(1))
+            }
+            db.query("SELECT SUM(amount_minor) FROM transactions").use { c ->
+                c.moveToFirst()
+                assertEquals(1000, c.getInt(0))
+            }
+            db.execSQL("INSERT INTO category (id, builtin_key, name, icon, hidden, sort) VALUES (2, NULL, 'Pets', 'y', 0, 1)")
+            db.query("SELECT COUNT(*) FROM sync_ids WHERE kind = 'category'").use { c ->
+                c.moveToFirst()
+                assertEquals(2, c.getInt(0))
+            }
+        }
+        InstrumentationRegistry.getInstrumentation().targetContext.deleteDatabase(name)
+    }
+
     @Test fun version1To2KeepsDataAndAddsBudgets() {
         helper.createDatabase(name, 1).use { db ->
             db.execSQL("INSERT INTO category (id, builtin_key, name, icon, hidden, sort) VALUES (1, 'food', NULL, 'x', 0, 0)")
             db.execSQL("INSERT INTO expense (id, amount_minor, currency, category_id, note, occurred_at, created_at) VALUES (1, 25000, 'INR', 1, 'Lunch', 10, 10)")
         }
-        helper.runMigrationsAndValidate(name, 4, true, *ExpenseDatabase.MIGRATIONS).close()
+        helper.runMigrationsAndValidate(name, 5, true, *ExpenseDatabase.MIGRATIONS).close()
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.databaseBuilder(context, ExpenseDatabase::class.java, name)

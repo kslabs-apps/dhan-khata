@@ -322,5 +322,16 @@
   "emi.unpaid": {
     "one": "{count} किस्त चुकाई हुई दर्ज नहीं है",
     "other": "{count} किस्तें चुकाई हुई दर्ज नहीं हैं"
-  }
+  },
+  "data.import": "इम्पोर्ट करें",
+  "data.importHint": "CSV, JSON या बैकअप फ़ाइल से जो नया है वह जुड़ता है। कुछ भी बदला या हटाया नहीं जाता।",
+  "data.importTitle": "इस फ़ाइल से जोड़ें?",
+  "data.importNew": "नए: {count}",
+  "data.importDuplicates": "पहले से मौजूद, छोड़े गए: {count}",
+  "data.importUnreadable": "जो पंक्तियाँ पढ़ी नहीं जा सकीं: {count}",
+  "data.importAdd": "जोड़ें",
+  "data.imported": "जोड़े गए: {count}",
+  "data.badImport": "यह फ़ाइल इम्पोर्ट नहीं की जा सकती। कुछ भी बदला नहीं गया।",
+  "entry.sameDay": "इसी दिन इतनी ही राशि, इसी खाते और नोट वाली प्रविष्टि पहले से है।",
+  "entry.saveAnyway": "फिर भी सेव करें"
 }

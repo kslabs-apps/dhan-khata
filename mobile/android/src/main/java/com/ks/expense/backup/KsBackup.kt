@@ -47,7 +47,10 @@ object KsBackup {
     const val FORMAT_VERSION = 1
 
     /** Of the data inside: the database's version it came from. */
-    const val SCHEMA_VERSION = 4
+    const val SCHEMA_VERSION = 5
+
+    /** The first one a `.ksbackup` was written with. */
+    private const val OLDEST_SCHEMA_VERSION = 4
     const val MIN_PASSWORD = 8
 
     private const val MANIFEST = "manifest.json"
@@ -110,7 +113,7 @@ object KsBackup {
             if (manifest.getString("appId") != APP_ID) return BackupRead.Damaged
             val versions = manifest.getInt("formatVersion") to manifest.getInt("schemaVersion")
             if (versions.first > FORMAT_VERSION || versions.second > SCHEMA_VERSION) return BackupRead.Newer
-            if (versions != FORMAT_VERSION to SCHEMA_VERSION || files.keys != NAMES) return BackupRead.Damaged
+            if (versions.first != FORMAT_VERSION || versions.second < OLDEST_SCHEMA_VERSION || files.keys != NAMES) return BackupRead.Damaged
             val sums = (files.keys - CHECKSUMS).map { "${sha256(files.getValue(it))}  $it" }.toSet()
             if (files.getValue(CHECKSUMS).decodeToString().lines().filter { it.isNotEmpty() }.toSet() != sums) return BackupRead.Damaged
             val kdf = manifest.getJSONObject("kdf")

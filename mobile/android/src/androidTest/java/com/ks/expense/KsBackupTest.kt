@@ -72,7 +72,7 @@ class KsBackupTest {
         assertEquals(setOf("manifest.json", "database.enc", "settings.enc", "checksums.sha256"), unzip(file).keys)
         val manifest = JSONObject(unzip(file).getValue("manifest.json").decodeToString())
         assertEquals(listOf("com.ks.expense", "1.2.3", "android", "dev"), listOf("appId", "appVersion", "platform", "channel").map(manifest::getString))
-        assertEquals(listOf(1, 4), listOf("formatVersion", "schemaVersion").map(manifest::getInt))
+        assertEquals(listOf(1, 5), listOf("formatVersion", "schemaVersion").map(manifest::getInt))
     }
 
     @Test fun nothingPrivateIsReadableAndEveryFileIsDifferent() {
@@ -126,7 +126,8 @@ class KsBackupTest {
 
     @Test fun otherVersionsAndAppsAreRefused() {
         assertEquals(BackupRead.Newer, read(manifest { put("formatVersion", 2) }, null))
-        assertEquals(BackupRead.Newer, read(manifest { put("schemaVersion", 5) }))
+        assertEquals(BackupRead.Newer, read(manifest { put("schemaVersion", 6) }))
+        assertTrue(read(manifest { put("schemaVersion", 4) }) is BackupRead.Ready) // a file of the version before still restores
         assertEquals(BackupRead.Damaged, read(manifest { put("schemaVersion", 3) }))
         assertEquals(BackupRead.Damaged, read(manifest { put("appId", "com.ks.vault") }))
         assertEquals(BackupRead.Damaged, read(manifest { remove("schemaVersion") }))

@@ -3,10 +3,13 @@ package com.ks.expense.data
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import com.ks.expense.backup.BackupData
+import com.ks.expense.backup.ImportPlan
 import com.ks.expense.ledger.TxType
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
@@ -374,7 +377,10 @@ abstract class ExpenseDao {
         accounts: List<AccountEntity> = listOf(DefaultAccount.create()),
         cards: List<CreditCardMetaEntity> = emptyList(),
         emiPlans: List<EmiPlanEntity> = emptyList(),
+        syncIds: List<SyncIdEntity> = emptyList(),
     ) {
+        // Every record is replaced, so its id comes from the file; a row the file has none for gets a new one.
+        deleteAllSyncIds()
         deleteAllRules()
         deleteAllBudgets()
         deleteAllTransactions()
@@ -388,6 +394,46 @@ abstract class ExpenseDao {
         insertTransactions(transactions)
         insertBudgets(budgets)
         insertRules(rules)
+        syncIds.forEach { setSyncId(it.kind, it.localId, it.syncId) }
+    }
+
+    @Query("SELECT * FROM sync_ids ORDER BY kind, local_id")
+    abstract suspend fun allSyncIds(): List<SyncIdEntity>
+
+    @Query("DELETE FROM sync_ids")
+    protected abstract suspend fun deleteAllSyncIds()
+
+    /** Gives a stored record the id it came with; ignored when another record has that id. */
+    @Query("UPDATE OR IGNORE sync_ids SET sync_id = :syncId WHERE kind = :kind AND local_id = :localId")
+    abstract suspend fun setSyncId(kind: String, localId: String, syncId: String)
+
+    /** `INSERT OR IGNORE`: -1 when this operation was taken before. The seam for the sync to come. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun recordOp(op: SyncOpEntity): Long
+
+    /**
+     * How many entries other than [id] have this day, amount, account and note: the soft warning before
+     * the same thing is entered again.
+     */
+    @Query(
+        "SELECT COUNT(*) FROM transactions WHERE epoch_day = :epochDay AND amount_minor = :amountMinor AND currency = :currency " +
+            "AND account_id = :accountId AND lower(trim(COALESCE(note, ''))) = lower(trim(:note)) AND id != :id",
+    )
+    abstract suspend fun sameDay(id: String, epochDay: Long, amountMinor: Long, currency: String, accountId: String, note: String): Int
+
+    /**
+     * Adds what [plan] finds to be new in the data as it is now, in one transaction: run twice, the second
+     * run adds nothing. Nothing that is there is changed or removed.
+     */
+    @Transaction
+    open suspend fun merge(current: suspend () -> BackupData, plan: (BackupData) -> ImportPlan): ImportPlan {
+        val result = plan(current())
+        insertCategories(result.categories)
+        insertAccounts(result.accounts)
+        insertCards(result.cards)
+        insertTransactions(result.transactions)
+        result.syncIds.forEach { setSyncId(it.kind, it.localId, it.syncId) }
+        return result
     }
 
     private companion object {

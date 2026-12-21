@@ -7,6 +7,7 @@ import com.ks.expense.data.CreditCardMetaEntity
 import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.EmiPlanEntity
 import com.ks.expense.data.RecurringRule
+import com.ks.expense.data.SyncIdEntity
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.ledger.AccountType
 import com.ks.expense.ledger.Ledger
@@ -26,6 +27,8 @@ data class BackupData(
     val accounts: List<AccountEntity> = listOf(DefaultAccount.create()),
     val cards: List<CreditCardMetaEntity> = emptyList(),
     val emiPlans: List<EmiPlanEntity> = emptyList(),
+    /** Empty in files from before version 6: their records get new ids. */
+    val syncIds: List<SyncIdEntity> = emptyList(),
 ) {
     /** True when the data can be put into the database as it is. */
     fun isValid(): Boolean {
@@ -44,7 +47,9 @@ data class BackupData(
             rules.map { it.id }.areIds() && rules.all {
                 it.categoryId in categoryIds && accountTypes[it.accountId] in TxType.EXPENSE.accounts && valid(it.amountMinor, it.currency) && Cycle.parse(it.cycle) != null && it.anchorDay in 1..31
             } &&
-            (defaultCurrency == null || Currencies.isValid(defaultCurrency))
+            (defaultCurrency == null || Currencies.isValid(defaultCurrency)) &&
+            syncIds.all { it.kind.isNotBlank() && it.localId.isNotBlank() && it.syncId.isNotBlank() } &&
+            syncIds.map { it.syncId }.toSet().size == syncIds.size && syncIds.map { it.kind to it.localId }.toSet().size == syncIds.size
     }
 
     private fun valid(entry: TransactionEntity, accounts: Map<String, AccountType>, categories: Set<Long>): Boolean {

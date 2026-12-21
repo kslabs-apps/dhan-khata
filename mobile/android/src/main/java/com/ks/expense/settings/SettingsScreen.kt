@@ -1,5 +1,12 @@
 package com.ks.expense.settings
 
+import com.ks.expense.ledger.TxType
+import java.util.Locale
+import android.content.res.Configuration
+import android.content.Context
+import com.ks.expense.backup.ImportPlan
+import com.ks.expense.backup.Import
+import com.ks.expense.backup.CsvNames
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -171,6 +178,9 @@ fun SettingsScreen(
         }
     }
     var choosingPassword by remember { mutableStateOf(false) }
+    // Import reads files as Restore does, then adds what is new instead of replacing.
+    var importing by rememberSaveable { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<Pair<BackupData, ImportPlan>?>(null) }
     // Kept only until the file picker comes back; never saved state.
     val newPassword = remember { mutableStateOf<CharArray?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
@@ -208,7 +218,8 @@ fun SettingsScreen(
             lockedFile = file.takeIf { read == BackupRead.Locked || read == BackupRead.WrongPassword }
             wrongPassword = read == BackupRead.WrongPassword
             when (read) {
-                is BackupRead.Ready -> pendingRestore = read.data
+                is BackupRead.Ready ->
+                    if (importing) pendingImport = read.data to store.previewImport(read.data) else pendingRestore = read.data
                 BackupRead.Newer -> snackbar.showSnackbar(resources.getString(R.string.backup_newer))
                 BackupRead.Damaged -> snackbar.showSnackbar(resources.getString(R.string.data_bad_backup))
                 BackupRead.Locked, BackupRead.WrongPassword -> Unit
@@ -220,6 +231,22 @@ fun SettingsScreen(
         scope.launch {
             val file = store.readFile(uri)
             if (file == null) snackbar.showSnackbar(resources.getString(R.string.data_bad_backup)) else open(file, null)
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val file = store.readFile(uri)
+            if (file == null) {
+                snackbar.showSnackbar(resources.getString(R.string.data_bad_import))
+            } else if (Import.isCsv(file.toString(Charsets.UTF_8))) {
+                val csv = store.readCsv(file, context.csvNames())
+                if (csv == null) snackbar.showSnackbar(resources.getString(R.string.data_bad_import))
+                else pendingImport = csv.first to store.previewImport(csv.first, csv.second)
+            } else {
+                open(file, null)
+            }
         }
     }
 
@@ -323,7 +350,15 @@ fun SettingsScreen(
                 }
             }
             item {
+                DataAction(stringResource(R.string.data_import), stringResource(R.string.data_import_hint)) {
+                    importing = true
+                    lock.expectPicker()
+                    importLauncher.launch(arrayOf("*/*"))
+                }
+            }
+            item {
                 DataAction(stringResource(R.string.data_restore), null) {
+                    importing = false
                     lock.expectPicker()
                     // Every file: providers report the type of a .ksbackup file differently.
                     restoreLauncher.launch(arrayOf("*/*"))
@@ -417,9 +452,42 @@ fun SettingsScreen(
         )
     }
     lockedFile?.takeIf { busy == null }?.let { file ->
-        BackupPasswordDialog(wrong = wrongPassword, onDone = { open(file, it) }, onDismiss = { lockedFile = null })
+        BackupPasswordDialog(
+            wrong = wrongPassword, onDone = { open(file, it) }, onDismiss = { lockedFile = null },
+            title = if (importing) R.string.data_import else R.string.data_restore,
+        )
     }
     busy?.let { BackupBusyDialog(it) }
+    pendingImport?.let { (file, plan) ->
+        // A second tap before the dialog is gone starts nothing.
+        val saving = rememberSaving()
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text(stringResource(R.string.data_import_title)) },
+            text = {
+                Column(Modifier.testTag("import-preview"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.data_import_new, plan.transactions.size.toString()))
+                    Text(stringResource(R.string.data_import_duplicates, plan.duplicates.toString()))
+                    if (plan.unreadable > 0) Text(stringResource(R.string.data_import_unreadable, plan.unreadable.toString()))
+                    SaveFailed(saving)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = plan.transactions.isNotEmpty(), onClick = {
+                    saving.start {
+                        var added = 0
+                        store.write { added = store.import(file).transactions.size }.also { saved ->
+                            if (saved) {
+                                pendingImport = null
+                                report { resources.getString(R.string.data_imported, added.toString()) }
+                            }
+                        }
+                    }
+                }) { Text(stringResource(R.string.data_import_add)) }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
     pendingRestore?.let { data ->
         AlertDialog(
             onDismissRequest = { pendingRestore = null },
@@ -521,5 +589,18 @@ private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: 
             TextButton(enabled = name.isNotBlank(), onClick = { saving.start { onSave(name.trim(), icon) } }) { Text(stringResource(R.string.common_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
+}
+
+/** The names a CSV export may hold, in both of the app's languages, whichever it was written in. */
+private fun Context.csvNames(): CsvNames {
+    val both = listOf("en", "hi").map { tag ->
+        createConfigurationContext(Configuration(resources.configuration).apply { setLocale(Locale.forLanguageTag(tag)) }).resources
+    }
+    val types = both.flatMap { res -> TxType.entries.map { res.getString(it.label()) to it } }.toMap()
+    return CsvNames(
+        types = types::get,
+        category = { category -> both.map { it.categoryLabel(category) } },
+        account = { account -> both.map { it.accountLabel(account) } + account.name },
     )
 }

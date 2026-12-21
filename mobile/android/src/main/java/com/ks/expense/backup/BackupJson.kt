@@ -8,6 +8,7 @@ import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.EmiPlanEntity
 import com.ks.expense.data.Expense
 import com.ks.expense.data.RecurringRule
+import com.ks.expense.data.SyncIdEntity
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.data.TransactionRepository
 import org.json.JSONArray
@@ -23,9 +24,9 @@ object BackupJson {
      * 2 added budgets, 3 the default currency, 4 recurring expenses, 5 accounts, cards, EMIs and
      * transactions of every type in place of expenses, and the account of a recurring expense. Older files still
      * read; a recurring expense without an account is paid from the default one, and a refund that does not say
-     * which bill its purchase is on counts by its date.
+     * which bill its purchase is on counts by its date. 6 added the sync id of every record.
      */
-    const val VERSION = 5
+    const val VERSION = 6
 
     fun write(data: BackupData, createdAt: Long): String = JSONObject()
         .put("format", FORMAT)
@@ -65,6 +66,9 @@ object BackupJson {
             put("id", it.id).put("amountMinor", it.amountMinor).put("currency", it.currency).put("categoryId", it.categoryId)
                 .put("note", it.note).put("cycle", it.cycle).put("anchorDay", it.anchorDay).put("nextDue", it.nextDue)
                 .put("active", it.active).put("createdAt", it.createdAt).put("accountId", it.accountId)
+        })
+        .put("syncIds", data.syncIds.toJson {
+            put("kind", it.kind).put("id", it.localId).put("syncId", it.syncId)
         })
         .put("settings", JSONObject().putOrNull("defaultCurrency", data.defaultCurrency))
         .toString(1)
@@ -120,10 +124,15 @@ object BackupJson {
                     )
                 },
             )
-            val whole = if (version < 5) {
+            val ledger = if (version < 5) {
                 data
             } else {
                 data.copy(accounts = root.list("accounts") { account() }, cards = root.list("cards") { card() }, emiPlans = root.list("emiPlans") { emiPlan() })
+            }
+            val whole = if (version < 6) {
+                ledger
+            } else {
+                ledger.copy(syncIds = root.list("syncIds") { SyncIdEntity(getString("kind"), getString("id"), getString("syncId")) })
             }
             whole.takeIf { it.isValid() }
         }

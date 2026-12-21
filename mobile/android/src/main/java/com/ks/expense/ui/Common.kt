@@ -190,6 +190,8 @@ fun Form(
     onSave: suspend () -> Boolean,
     saveLabel: String = stringResource(R.string.common_save),
     missing: String? = null,
+    /** Said before saving; it does not stop it. */
+    warning: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val saving = rememberSaving()
@@ -203,6 +205,7 @@ fun Form(
             Button(enabled = canSave, onClick = { if (missing == null) saving.start(onSave) else saysMissing = true }) { Text(saveLabel) }
         }
         if (saysMissing && missing != null) ErrorLine(missing, "missing")
+        if (warning != null) ErrorLine(warning, "warning")
         SaveFailed(saving)
         content()
     }
