@@ -47,3 +47,12 @@ Database version 5 gives every record a permanent `sync_id` in `sync_ids` (uniqu
 1. **Sync:** the ids above.
 2. **Import:** [Backup file](backup.md#import).
 3. **By hand:** Save is taken once however often it is tapped (`Saving`); a new entry with the same day, amount, account and note as another shows a warning and the button reads **Save anyway**.
+
+## Dependency awaiting the owner's approval
+
+Not added. Versions are the latest on Maven Central on 2026-12-22.
+
+| Candidate | Version | For |
+|---|---|---|
+| `io.github.willena:sqlite-jdbc` | 3.53.4.0 | encrypted SQLite on desktop (SQLite3 Multiple Ciphers); check its licence and SQLCipher compatibility before adding |
+| `org.xerial:sqlite-jdbc` | 3.55.0.0 | plain SQLite; only if records stay sealed by the app's own encryption |
