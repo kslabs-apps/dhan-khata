@@ -32,6 +32,7 @@ compose.desktop {
             vendor = "KS-Suite"
             modules("java.desktop", "jdk.unsupported")
             windows {
+                iconFile.set(project.file("packaging/icon.ico"))
                 menu = true
                 perUserInstall = true
                 upgradeUuid = if (dev) "EF702A70-2001-45BF-BDCB-20CFF0B648E4" else "F885F149-F5B0-49BC-BB78-B785F833865D"

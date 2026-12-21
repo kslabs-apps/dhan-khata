@@ -37,7 +37,7 @@ Minimalist, privacy-first personal finance and expense tracker.
 ./gradlew lintDebug
 ./gradlew check                         # unit tests, language files, no-INTERNET check
 ```
-- Gradle tasks run from the root apply to the one module, `:mobile:android`. The debug build is `com.ks.expense.debug` (`Dhan Khata DEV`); with `-PksVariant=dev` debug and release are `com.ks.expense.dev`. The self-test (`KsSelfTestSuite`, `selftest-required.json`) runs only in the `.dev` one.
+- Name the module for a task (`:mobile:android:assembleDebug`): a bare task also runs on the desktop modules. The debug build is `com.ks.expense.debug` (`Dhan Khata DEV`); with `-PksVariant=dev` debug and release are `com.ks.expense.dev`. The self-test (`KsSelfTestSuite`, `selftest-required.json`) runs only in the `.dev` one.
 - **Build, test, release, no waiting** (owner's suite rule): every feature or fix is built, tested on the emulator and in the release rehearsal, pushed to `dev` and released with the next `android-v` tag, without asking before the tag. A feature raises MINOR, a fix raises PATCH. Never commit or release while a test fails. The owner's real-phone checks come later and never block a release; what they find goes into the next version. Before each release, move the `ks-utility` pin to its newest tag in its own commit and test it.
 - Releases: tag `android-vX.Y.Z` (annotated, on `main`; the suite's platform tags, used by one-platform apps too). v0.1.0 and v0.1.1 (the bridge release) have plain tags; no plain tag after that. Rehearse with Actions › Release › Run workflow (`platform: android`).
 - Interface text is in `mobile/android/src/main/lang/{en,hi}.json`; `lang.mjs android` turns it into resources under `build/` before every build.
@@ -51,9 +51,9 @@ adb shell monkey -p com.ks.expense.debug -c android.intent.category.LAUNCHER 1  
 
 ## Platform folders
 - Every KS-Suite app repo has the same top-level platform folders: `tv/google-tv/`, `desktop/mac/`, `desktop/windows/`, `mobile/android/` and `mobile/ios/`. All five exist in every app repo, whether or not the app supports that platform yet.
-- This app targets `mobile/android`. The other folders are empty on purpose (a `.gitkeep` only): they mark where that platform's code would go, not missing work. Do not add code for a platform that is not a target without the owner asking.
-- Three layers, narrowest first: a platform folder holds code for one platform of this app; `shared/` in the repository root holds code used by two or more platforms of this app, written once and never copied between platform folders; `ks-utility` holds generic code used by several apps. This app has one target, so it has no `shared/` folder.
-- The app module is `mobile/android/` (Gradle path `:mobile:android`).
+- This app targets `mobile/android`, `desktop/mac` and `desktop/windows` (D73, [Desktop apps](specs/desktop.md)). The other folders are empty on purpose (a `.gitkeep` only): they mark where that platform's code would go, not missing work. Do not add code for a platform that is not a target without the owner asking.
+- Three layers, narrowest first: a platform folder holds code for one platform of this app; `shared/` in the repository root holds code used by two or more platforms of this app, written once and never copied between platform folders; `ks-utility` holds generic code used by several apps. Here `shared/core` is plain Kotlin for every platform and `shared/desktop` the two desktop apps' interface and lock.
+- The phone module is `mobile/android/` (`:mobile:android`); the others are `:shared:core`, `:shared:desktop`, `:desktop:mac` and `:desktop:windows`.
 - Never rename, merge or remove these folders, and never add another top-level platform folder; the layout is a suite-wide rule.
 
 ## Shared code (`ks-utility`)

@@ -15,8 +15,8 @@ A zip with exactly these files:
 
 | File | Content |
 |---|---|
-| `manifest.json` | `appId`, `appVersion`, `formatVersion` 1, `schemaVersion` 4 (the database version), `createdAt`, `platform`, `channel`, `cipher`, and `kdf`: PBKDF2-HMAC-SHA256, its rounds (600,000) and salt |
-| `database.enc` | everything in the app as JSON (`BackupJson`, version 5), sealed |
+| `manifest.json` | `appId`, `appVersion`, `formatVersion` 1, `schemaVersion` 5 (the database version; files of 4 still restore), `createdAt`, `platform`, `channel`, `cipher`, and `kdf`: PBKDF2-HMAC-SHA256, its rounds (600,000) and salt |
+| `database.enc` | everything in the app as JSON (`BackupJson`, version 6, with every record's sync id), sealed |
 | `settings.enc` | the settings (the default currency) as JSON, sealed |
 | `checksums.sha256` | SHA-256 of the other three |
 
@@ -34,8 +34,16 @@ Before a backup is saved, the app opens it again with the password and compares 
 
 Nothing changes before step 3, and step 3 happens as a whole or not at all.
 
-JSON backups of earlier versions (1 to 5) are still restored, without a password. The app no longer writes them.
+JSON backups of earlier versions (1 to 6) are restored, without a password. The app no longer writes them.
 
 ## CSV
 
 The CSV export is for spreadsheets. It is not encrypted and not a backup.
+
+## Import
+
+Settings › Your data › Import takes a CSV of this app's export, a JSON backup or a `.ksbackup` file and **adds** what is new; nothing that is there is changed or removed. It first shows how many are new, how many are here already, and how many CSV rows could not be read; only **Add** writes, in one transaction, and working it out again, so a second tap adds nothing. Restore is unchanged: it replaces everything.
+
+- An entry is a duplicate when its id or sync id is here, even if it was edited since; otherwise when the day, amount, currency, type, accounts and note (ignoring case and extra spaces) match an entry that no other row of the file has matched. Two equal expenses in a file count as two.
+- Only transactions come in, with the categories, accounts and cards they need, matched by id, built-in key or name. Budgets, recurring expenses and EMI plans come with Restore only; an imported EMI payment keeps its plan only when the plan is here.
+- A CSV has dates, not times: an imported entry is at noon. An account name that is not here becomes a bank account; a row that needs a card or person not here yet is counted as unreadable.

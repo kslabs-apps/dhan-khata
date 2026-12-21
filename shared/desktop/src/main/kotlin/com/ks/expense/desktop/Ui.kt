@@ -55,7 +55,7 @@ fun DesktopRoot(
     settings: DesktopSettings,
     activity: Int = 0,
     locks: Int = 0,
-    home: @Composable (dataKey: ByteArray, text: Translator) -> Unit = { _, text -> Text(text("home.empty")) },
+    home: @Composable (dataKey: ByteArray, text: Translator) -> Unit = { _, text -> Text(text("desktop.home.empty")) },
 ) {
     var language by remember { mutableStateOf(settings.language) }
     var theme by remember { mutableStateOf(settings.theme) }
@@ -89,7 +89,7 @@ fun DesktopRoot(
                     val key = dataKey
                     when {
                         inSettings -> {
-                            Text(text("settings.title"), style = MaterialTheme.typography.headlineSmall)
+                            Text(text("desktop.settings.title"), style = MaterialTheme.typography.headlineSmall)
                             DropDown(
                                 "language", text("common.language"), DesktopSettings.LANGUAGES, language,
                                 { text(languageKey(it)) },
@@ -98,19 +98,19 @@ fun DesktopRoot(
                                 "theme", text("common.theme.title"), ThemeMode.entries, theme,
                                 { text("common.theme.${it.storedValue}") },
                             ) { settings.theme = it; theme = it }
-                            TextButton({ inSettings = false }) { Text(text("settings.back")) }
+                            TextButton({ inSettings = false }) { Text(text("desktop.settings.back")) }
                         }
                         key != null -> {
-                            Text(text("app.name"), style = MaterialTheme.typography.headlineSmall)
+                            Text(text("desktop.appName"), style = MaterialTheme.typography.headlineSmall)
                             home(key, text)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton({ inSettings = true }) { Text(text("settings.title")) }
-                                OutlinedButton(::lockNow) { Text(text("lock.lockNow")) }
+                                OutlinedButton({ inSettings = true }) { Text(text("desktop.settings.title")) }
+                                OutlinedButton(::lockNow) { Text(text("desktop.lock.lockNow")) }
                             }
                         }
                         else -> {
                             LockPanel(lock, text) { dataKey = it }
-                            TextButton({ inSettings = true }) { Text(text("settings.title")) }
+                            TextButton({ inSettings = true }) { Text(text("desktop.settings.title")) }
                         }
                     }
                 }
@@ -161,7 +161,7 @@ private fun LockPanel(lock: DesktopLock, text: Translator, onOpen: (ByteArray) -
         dots = emptyList()
         message = null
         if (setUp && !lock.accepts(kind, secret)) {
-            message = text("lock.tooShort")
+            message = text("desktop.lock.tooShort")
             return
         }
         if (setUp && first == null) {
@@ -170,7 +170,7 @@ private fun LockPanel(lock: DesktopLock, text: Translator, onOpen: (ByteArray) -
         }
         if (setUp && first != entry) {
             first = null
-            message = text("lock.mismatch")
+            message = text("desktop.lock.mismatch")
             return
         }
         if (secret.isEmpty()) return
@@ -183,13 +183,13 @@ private fun LockPanel(lock: DesktopLock, text: Translator, onOpen: (ByteArray) -
                     when (val result = lock.unlock(secret)) {
                         is Unlock.Open -> onOpen(result.dataKey)
                         is Unlock.Wrong ->
-                            message = if (result.waitMillis > 0) wait(text, result.waitMillis) else text("lock.wrong")
+                            message = if (result.waitMillis > 0) wait(text, result.waitMillis) else text("desktop.lock.wrong")
                         is Unlock.Wait -> message = wait(text, result.waitMillis)
-                        Unlock.Unavailable -> message = text("lock.unavailable")
+                        Unlock.Unavailable -> message = text("desktop.lock.unavailable")
                     }
                 }
             } catch (_: java.io.IOException) {
-                message = text("lock.unavailable")
+                message = text("desktop.lock.unavailable")
             } finally {
                 secret.wipe()
                 busy = false
@@ -197,13 +197,13 @@ private fun LockPanel(lock: DesktopLock, text: Translator, onOpen: (ByteArray) -
         }
     }
 
-    Text(text(if (setUp) "lock.setupTitle" else "lock.unlockTitle"), style = MaterialTheme.typography.headlineSmall)
+    Text(text(if (setUp) "desktop.lock.setupTitle" else "desktop.lock.unlockTitle"), style = MaterialTheme.typography.headlineSmall)
     if (setUp) {
-        DropDown("kind", text("lock.kind"), SecretKind.entries, kind, { text("lock.kind.${it.name.lowercase()}") }) { kind = it }
-        Text(text("lock.noRecovery"))
+        DropDown("kind", text("desktop.lock.kind"), SecretKind.entries, kind, { text("desktop.lock.kind.${it.name.lowercase()}") }) { kind = it }
+        Text(text("desktop.lock.noRecovery"))
     }
-    Text(text("lock.${kind.name.lowercase()}Hint"))
-    val prompt = text(if (first == null) "lock.enter" else "lock.repeat")
+    Text(text("desktop.lock.${kind.name.lowercase()}Hint"))
+    val prompt = text(if (first == null) "desktop.lock.enter" else "desktop.lock.repeat")
     if (kind == SecretKind.PATTERN) {
         Text(prompt)
         PatternGrid(dots, { dots = it })
@@ -216,9 +216,9 @@ private fun LockPanel(lock: DesktopLock, text: Translator, onOpen: (ByteArray) -
         )
     }
     Button(::submit, Modifier.testTag("submit"), enabled = !busy) {
-        Text(text(if (!setUp) "lock.open" else if (first == null) "lock.next" else "lock.create"))
+        Text(text(if (!setUp) "desktop.lock.open" else if (first == null) "desktop.lock.next" else "desktop.lock.create"))
     }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
-private fun wait(text: Translator, millis: Long) = text("lock.wait", "seconds" to (millis + 999) / 1000)
+private fun wait(text: Translator, millis: Long) = text("desktop.lock.wait", "seconds" to (millis + 999) / 1000)

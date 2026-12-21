@@ -31,7 +31,10 @@ compose.desktop {
             packageVersion = installerVersion
             vendor = "KS-Suite"
             modules("java.desktop", "jdk.unsupported")
-            macOS { bundleID = if (dev) "com.ks.expense.dev" else "com.ks.expense" }
+            macOS {
+                bundleID = if (dev) "com.ks.expense.dev" else "com.ks.expense"
+                iconFile.set(project.file("packaging/icon.icns"))
+            }
         }
     }
 }
