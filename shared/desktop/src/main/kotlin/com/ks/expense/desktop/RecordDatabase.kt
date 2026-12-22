@@ -31,6 +31,10 @@ class RecordDatabase(file: Path, private val cipher: RecordCipher) : AutoCloseab
         Files.createDirectories(file.toAbsolutePath().parent)
         connection = DriverManager.getConnection("jdbc:sqlite:${file.toAbsolutePath()}")
         connection.createStatement().use { s ->
+            s.executeQuery("PRAGMA busy_timeout = 5000").use { it.next() }
+            s.executeQuery("PRAGMA journal_mode = WAL").use { it.next() }
+            s.execute("PRAGMA synchronous = NORMAL")
+            s.execute("PRAGMA cache_size = -16000")
             s.execute("PRAGMA temp_store = MEMORY")
             s.execute("PRAGMA secure_delete = ON")
             s.execute("CREATE TABLE IF NOT EXISTS records (sync_id TEXT NOT NULL PRIMARY KEY, sealed BLOB NOT NULL)")
@@ -81,6 +85,17 @@ class RecordDatabase(file: Path, private val cipher: RecordCipher) : AutoCloseab
     private fun update(sql: String, vararg values: Any): Int = connection.prepareStatement(sql).use { s ->
         values.forEachIndexed { i, value -> s.setObject(i + 1, value) }
         s.executeUpdate()
+    }
+
+    @Synchronized
+    internal fun pragma(name: String): String {
+        require(name.matches(Regex("[a-z_]+")))
+        return connection.createStatement().use { s ->
+            s.executeQuery("PRAGMA $name").use { rows ->
+                check(rows.next()) { "PRAGMA $name returned no row" }
+                rows.getString(1)
+            }
+        }
     }
 
     override fun close() = connection.close()

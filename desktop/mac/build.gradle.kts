@@ -24,12 +24,19 @@ compose.desktop {
     application {
         mainClass = "com.ks.expense.desktop.MainKt"
         if (dev) jvmArgs += "-Dkhata.variant=dev"
-        jvmArgs += "-Dapple.awt.application.appearance=system"
+        jvmArgs += listOf(
+            "-Dapple.awt.application.appearance=system",
+            "-XX:+UseG1GC",
+            "-Xms64m",
+            "-Xmx512m",
+            "-XX:MinHeapFreeRatio=20",
+            "-XX:MaxHeapFreeRatio=40",
+        )
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = appName
             packageVersion = installerVersion
-            vendor = "KS-Suite"
+            vendor = "KS Labs"
             modules("java.desktop", "java.sql", "jdk.unsupported")
             macOS {
                 bundleID = if (dev) "com.ks.expense.dev" else "com.ks.expense"

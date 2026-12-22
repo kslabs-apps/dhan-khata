@@ -48,6 +48,8 @@ android {
         // The GitHub builds link to the releases page; the Google Play build does not (specs/google-play.md).
         buildConfigField("boolean", "STORE_LINK", "true")
         manifestPlaceholders["appLabel"] = "@string/app_name"
+        // Phones (arm64, 32-bit ARM) and x86_64 emulators and Chromebooks. Drop unused 32-bit x86.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     signingConfigs {
