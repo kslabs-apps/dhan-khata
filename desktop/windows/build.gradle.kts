@@ -24,12 +24,19 @@ compose.desktop {
     application {
         mainClass = "com.ks.expense.desktop.MainKt"
         if (dev) jvmArgs += "-Dkhata.variant=dev"
+        jvmArgs += listOf(
+            "-XX:+UseG1GC",
+            "-Xms64m",
+            "-Xmx512m",
+            "-XX:MinHeapFreeRatio=20",
+            "-XX:MaxHeapFreeRatio=40",
+        )
 
         nativeDistributions {
             targetFormats(TargetFormat.Exe)
             packageName = appName
             packageVersion = installerVersion
-            vendor = "KS-Suite"
+            vendor = "KS Labs"
             modules("java.desktop", "java.sql", "jdk.unsupported")
             windows {
                 iconFile.set(project.file("packaging/icon.ico"))

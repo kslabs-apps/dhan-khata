@@ -58,6 +58,26 @@ class RecordDatabaseTest {
         open().use { assertThrows(GeneralSecurityException::class.java) { it.all() } }
     }
 
+    @Test
+    fun pragmasAreConfiguredForWalAndSafety() {
+        open().use { db ->
+            assertEquals("wal", db.pragma("journal_mode"))
+            assertEquals("1", db.pragma("synchronous"))
+            assertEquals("-16000", db.pragma("cache_size"))
+            assertEquals("5000", db.pragma("busy_timeout"))
+            assertEquals("1", db.pragma("secure_delete"))
+            assertEquals("2", db.pragma("temp_store"))
+        }
+        DriverManager.getConnection("jdbc:sqlite:$file").use { c ->
+            c.createStatement().use { s ->
+                s.executeQuery("PRAGMA journal_mode").use { rows ->
+                    assertTrue(rows.next())
+                    assertEquals("wal", rows.getString(1))
+                }
+            }
+        }
+    }
+
     private fun assertNoPlaintextBytesOnDisk(markers: List<String>) {
         val files = Files.list(dir).use { it.toList() }.filter { Files.isRegularFile(it) }
         assertTrue(files.isNotEmpty())
