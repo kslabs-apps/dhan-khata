@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
+- **Duplicate-free import & sync IDs:** upgraded schema with permanent sync IDs so importing adds only new entries and warns before creating duplicates, with an import scope helper line.
+- **Desktop foundation & `ks-core`:** added sealed SQLite desktop modules and updated to `kslabs-apps/ks-core v0.34.2`.
+
 ## [0.7.0] - 2026-12-20
 
 - **Check for updates** in Settings opens the app's page on KS Labs in your browser. The app itself still never goes online.
