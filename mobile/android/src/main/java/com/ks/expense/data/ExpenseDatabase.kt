@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.ks.expense.core.SyncSchema
 import com.ks.utility.file.crypto.android.AndroidKeystoreKeyWrapper
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.io.File
@@ -24,8 +25,10 @@ import java.io.IOException
         CreditCardMetaEntity::class,
         EmiPlanEntity::class,
         TransactionEntity::class,
+        SyncIdEntity::class,
+        SyncOpEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class ExpenseDatabase : RoomDatabase() {
@@ -61,8 +64,13 @@ abstract class ExpenseDatabase : RoomDatabase() {
         /** Version 4 (specs/plan-v2.md): accounts, cards, EMIs and the one table of transactions. */
         val MIGRATION_3_4 = Migration3To4()
 
+        /** Version 5 (D73): a permanent sync id for every record, and the operations applied from other devices. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) = SyncSchema.MIGRATION_4_TO_5.forEach(db::execSQL)
+        }
+
         /** Migrations from each older version, in order. */
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
         /** A database in memory, for tests. */
         fun inMemory(context: Context): ExpenseDatabase =
@@ -106,6 +114,8 @@ abstract class ExpenseDatabase : RoomDatabase() {
 /** Puts the starting categories and the default account into a new database. */
 object StartingData : RoomDatabase.Callback() {
     override fun onCreate(db: SupportSQLiteDatabase) {
+        // Before the first row, so that it gets its sync id.
+        SyncSchema.TRIGGERS.forEach(db::execSQL)
         DefaultCategories.list.forEachIndexed { index, (key, icon) ->
             db.execSQL(
                 "INSERT INTO category (builtin_key, name, icon, hidden, sort) VALUES (?, NULL, ?, 0, ?)",

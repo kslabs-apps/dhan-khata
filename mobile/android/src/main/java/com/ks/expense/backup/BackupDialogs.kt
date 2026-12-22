@@ -68,11 +68,11 @@ fun NewBackupPasswordDialog(onDone: (CharArray) -> Unit, onDismiss: () -> Unit) 
 
 /** Asks for the password of a backup file to restore; [wrong] after one that did not fit. */
 @Composable
-fun BackupPasswordDialog(wrong: Boolean, onDone: (CharArray) -> Unit, onDismiss: () -> Unit) {
+fun BackupPasswordDialog(wrong: Boolean, onDone: (CharArray) -> Unit, onDismiss: () -> Unit, title: Int = R.string.data_restore) {
     var password by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.data_restore)) },
+        title = { Text(stringResource(title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.backup_enter_password))

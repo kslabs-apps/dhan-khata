@@ -240,7 +240,9 @@ fun MainScreen(
     when (val s = sheet) {
         null -> Unit
         is Sheet.Add -> FormSheet(close) {
-            EntryForm(null, s.start, all, categories, defaultCurrency, onSave = { entry, repeat ->
+            EntryForm(null, s.start, all, categories, defaultCurrency, sameDay = { id, day, amount, currency, account, note ->
+                store.dao.sameDay(id, day, amount, currency, account, note) > 0
+            }, onSave = { entry, repeat ->
                 save { store.save(entry, repeat, zone) }
             }, emiAccounts = emiAccounts, billDays = billDays)
         }

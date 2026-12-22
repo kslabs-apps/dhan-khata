@@ -138,6 +138,9 @@ dependencies {
         implementation(libs.kotlinx.serialization.core) { because("room-testing needs 1.8.1; app and test APK must match") }
     }
 
+    // What the phone and the desktop apps share: plain Kotlin, no third-party code.
+    implementation(project(":shared:core"))
+
     // Generic utilities shared across KS-Suite apps (git submodule ks-utility/).
     implementation(libs.ks.utility)
     implementation(libs.ks.utility.applock) // the app lock; brings AndroidX Biometric

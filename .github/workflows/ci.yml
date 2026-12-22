@@ -2,7 +2,8 @@ name: CI
 
 # Checks every push to main, every pull request, and a manual run (Actions > CI > Run workflow):
 # suite rules, unit tests, lint, language files, and that no build asks for the INTERNET permission.
-# Dhan Khata is phone only, so there is no macOS or Windows job.
+# The desktop apps' tests run here on Linux too; packaging for macOS and Windows is checked on the owner's
+# machines (specs/desktop.md), so there is no macOS or Windows job.
 # The runner image uses an explicit version (never -latest) and actions are pinned by full SHA.
 
 on:
@@ -47,3 +48,4 @@ jobs:
           ./gradlew --no-daemon
           :mobile:android:testDebugUnitTest :mobile:android:lintDebug :mobile:android:checkLanguageFiles
           :mobile:android:checkNoInternetDebug :mobile:android:checkNoInternetRelease :mobile:android:checkNoInternetPlay
+          :shared:core:test :shared:desktop:check

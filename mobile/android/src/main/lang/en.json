@@ -322,5 +322,16 @@
   "emi.unpaid": {
     "one": "{count} instalment is not recorded as paid",
     "other": "{count} instalments are not recorded as paid"
-  }
+  },
+  "data.import": "Import",
+  "data.importHint": "CSV or JSON imports transactions and their accounts, cards, and categories. A .ksbackup restore brings back budgets, EMIs, and repeating expenses. Nothing existing is changed or removed on import.",
+  "data.importTitle": "Add from this file?",
+  "data.importNew": "New: {count}",
+  "data.importDuplicates": "Already here, skipped: {count}",
+  "data.importUnreadable": "Rows that could not be read: {count}",
+  "data.importAdd": "Add",
+  "data.imported": "Added: {count}",
+  "data.badImport": "This file cannot be imported. Nothing was changed.",
+  "entry.sameDay": "An entry with the same amount, account and note is already there on this day.",
+  "entry.saveAnyway": "Save anyway"
 }

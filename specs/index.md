@@ -10,6 +10,7 @@ okf_version: "0.2"
 * [Encryption on the phone](encryption.md) - How the database is encrypted, where its key is, and how the plain database of versions up to 0.5.4 becomes the encrypted one without a moment that could lose data.
 * [App lock](app-lock.md) - The optional PIN, pattern, fingerprint or face lock in front of the app, what it protects and what it does not.
 * [Backup file](backup.md) - The encrypted `.ksbackup` file, its format, which other files the app restores, and how a wrong or damaged file is refused without changing anything.
+* [Desktop apps](desktop.md) - The first desktop scaffold of Dhan Khata (D73), its modules, lock and encryption, the sync ids and the zero-duplicate rules, and what waits for the owner.
 * [Reminders](reminders.md) - How Dhan Khata reminds of card bills and EMIs without a server, a network permission or an exact alarm.
 * [Self-test](self-test.md) - What the DEV build's self-test checks on a device and how to run it.
 * [Per-platform optimization plan](plan-per-platform.md) - How the one Dhan Khata build, the Android phone app, is made the best it can be on Android, with an audit of the build today and what changes, keeping dependencies to the minimum.

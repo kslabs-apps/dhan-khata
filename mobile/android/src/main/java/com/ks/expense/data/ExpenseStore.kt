@@ -10,6 +10,9 @@ import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupJson
 import com.ks.expense.backup.BackupRead
 import com.ks.expense.backup.Csv
+import com.ks.expense.backup.CsvNames
+import com.ks.expense.backup.Import
+import com.ks.expense.backup.ImportPlan
 import com.ks.expense.backup.KsBackup
 import com.ks.expense.backup.readUpTo
 import com.ks.expense.ledger.TxType
@@ -126,7 +129,38 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         accounts = dao.allAccounts(),
         cards = dao.allCards(),
         emiPlans = dao.allEmiPlans(),
-    )
+        syncIds = dao.allSyncIds(),
+    ).withPresentIds()
+
+    /** A deleted record keeps its id in the database (a tombstone); a backup holds only what is there. */
+    private fun BackupData.withPresentIds(): BackupData {
+        val present = mapOf(
+            "category" to categories.map { it.id.toString() }.toSet(),
+            "budget" to budgets.map { it.id.toString() }.toSet(),
+            "recurring_rule" to rules.map { it.id.toString() }.toSet(),
+            "accounts" to accounts.map { it.id }.toSet(),
+            "credit_card_meta" to cards.map { it.accountId }.toSet(),
+            "emi_plans" to emiPlans.map { it.id }.toSet(),
+            "transactions" to transactions.map { it.id }.toSet(),
+        )
+        return copy(syncIds = syncIds.filter { it.localId in present[it.kind].orEmpty() })
+    }
+
+    /** What importing [file] would add, without changing anything. */
+    suspend fun previewImport(file: BackupData, unreadable: Int = 0): ImportPlan = withContext(Dispatchers.Default) {
+        Import.plan(file, currentData(), ZoneId.systemDefault(), unreadable)
+    }
+
+    /** Adds what is new in [file] ([ExpenseDao.merge]). */
+    suspend fun import(file: BackupData): ImportPlan {
+        val zone = ZoneId.systemDefault()
+        return dao.merge(::currentData) { Import.plan(file, it, zone) }
+    }
+
+    /** A CSV export of this app as the data of a file, with how many rows were left out; null when [bytes] are not one. */
+    suspend fun readCsv(bytes: ByteArray, names: CsvNames): Pair<BackupData, Int>? = withContext(Dispatchers.Default) {
+        Import.readCsv(bytes.toString(Charsets.UTF_8), currentData(), names, ZoneId.systemDefault(), System.currentTimeMillis())
+    }
 
     /** The bytes of a file the user chose; null when it cannot be read or is too large for a backup. */
     suspend fun readFile(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
@@ -208,7 +242,7 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
     }
 
     suspend fun restore(data: BackupData) {
-        dao.replaceAll(data.categories, data.transactions, data.budgets, data.rules, data.accounts, data.cards, data.emiPlans)
+        dao.replaceAll(data.categories, data.transactions, data.budgets, data.rules, data.accounts, data.cards, data.emiPlans, data.syncIds)
         data.defaultCurrency?.let { settings.setDefaultCurrency(it) }
     }
 

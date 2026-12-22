@@ -1,3 +1,8 @@
+# 2026-12-22
+
+* **Creation**: [Desktop apps](desktop.md) (D73): `:shared:core`, `:shared:desktop`, `:desktop:mac`, `:desktop:windows` with lock, encrypted file, Language and Theme. Compose Multiplatform 1.12.2 on desktop only.
+* **Update**: [Backup file](backup.md): Import of CSV, JSON and `.ksbackup` adds only what is new, with a preview. Database version 5 (sync ids, operations), backup JSON version 6. A warning before an entry that looks already recorded.
+
 # 2026-12-19
 
 * **Update**: [App updates](app-updates.md): Settings has the suite's shared "Updates" section in its offline form (ks-utility `v0.33.0`, `com.ks:utility-app-update-ui`); **Check for updates** opens the app's place on the KS Labs page in the browser. Still no network permission. Self-test step `updates.store-page`.
