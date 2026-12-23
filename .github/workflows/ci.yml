@@ -36,6 +36,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-disabled: ${{ runner.environment == 'self-hosted' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -45,7 +46,7 @@ jobs:
           node ks-utility/typescript/tools/suite-check.mjs . --rehearsal
       - name: Unit tests, lint and the offline check
         run: >-
-          ./gradlew --no-daemon
+          node ks-utility/typescript/tools/gradle-retry.mjs --label linux -- ./gradlew --no-daemon
           :mobile:android:testDebugUnitTest :mobile:android:lintDebug :mobile:android:checkLanguageFiles
           :mobile:android:checkNoInternetDebug :mobile:android:checkNoInternetRelease :mobile:android:checkNoInternetPlay
           :shared:core:test :shared:desktop:check
