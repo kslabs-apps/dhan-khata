@@ -1,0 +1,12 @@
+{
+  "about": "Dhan Khata release artifact size budgets (KS-Suite specs/performance-budgets.md).",
+  "updated": "2026-12-24",
+  "budgets": {
+    "androidApk": 9989048
+  },
+  "sizes": {
+    "production android-v0.8.0": {
+      "androidApk": 9989048
+    }
+  }
+}
