@@ -5,6 +5,7 @@
 ## [0.8.1] - 2026-12-24
 
 - **Smaller Android download:** drops the unused old Intel x86 library.
+- Updated `ks-utility` to `v0.35.0`.
 
 ## [0.8.0] - 2026-12-22
 
