@@ -60,5 +60,6 @@ jobs:
       test-tasks: ":mobile:android:testDebugUnitTest :mobile:android:checkLanguageFiles :mobile:android:checkNoInternetRelease :mobile:android:checkNoInternetPlay"
       ci-workflow: "ci.yml"
       ci-tested: "android"
+      size-budgets: "specs/budgets.json"
       # No self-test here: it runs on real devices before the tag (owner, 2026-12-17; specs/self-test.md).
     secrets: inherit
