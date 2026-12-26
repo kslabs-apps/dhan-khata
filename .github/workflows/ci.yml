@@ -4,6 +4,7 @@ name: CI
 # suite rules, unit tests, lint, language files, and that no build asks for the INTERNET permission.
 # The desktop apps' tests run here on Linux too; packaging for macOS and Windows is checked on the owner's
 # machines (specs/desktop.md), so there is no macOS or Windows job.
+# ci-pass runs last and succeeds only when linux succeeded: the one check that main can require.
 # The runner image uses an explicit version (never -latest) and actions are pinned by full SHA.
 
 on:
@@ -50,3 +51,20 @@ jobs:
           :mobile:android:testDebugUnitTest :mobile:android:lintDebug :mobile:android:checkLanguageFiles
           :mobile:android:checkNoInternetDebug :mobile:android:checkNoInternetRelease :mobile:android:checkNoInternetPlay
           :shared:core:test :shared:desktop:check
+
+  # Runs last and always: a skipped ci-pass would count as passed at GitHub.
+  ci-pass:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: always()
+    needs: [linux]
+    steps:
+      - name: Every other job succeeded
+        env:
+          LINUX: ${{ needs.linux.result }}
+        run: |
+          # ci-pass script: begin
+          echo "linux: $LINUX"
+          [ "$LINUX" = success ] ||
+            { echo "::error::a job of this run did not succeed"; exit 1; }
+          # ci-pass script: end
