@@ -74,6 +74,22 @@ class DatabaseTest {
         assertEquals(listOf(Expense("nine", 2_000, "INR", 5, "two cups", 50, 50)), dao.allExpenses())
     }
 
+    // issue: EM-017
+    @Test fun theStartingCategoriesAndCashCanBeRestoredAndADeletedEntryComesBack() = runBlocking {
+        val dao = db.dao()
+        val expense = TransactionRepository.expenseEntry(Expense("one", 2_000, "INR", dao.allCategories().first().id, "", 50, 50), zone)
+        dao.insertTransaction(expense)
+        val before = Triple(dao.allCategories(), dao.allAccounts(), dao.allSyncIds())
+        // Room's default, INSERT OR ABORT, would also abort the sync id's trigger, which gives these rows two ids and keeps the first.
+        dao.replaceAll(before.first, listOf(expense), accounts = before.second, syncIds = before.third)
+        assertEquals(before, Triple(dao.allCategories(), dao.allAccounts(), dao.allSyncIds()))
+        // The id of a deleted entry stays, and is there when the same entry is saved again.
+        assertTrue(ledger.delete("one"))
+        dao.insertTransaction(expense)
+        assertEquals(listOf(expense), dao.allTransactions())
+        assertEquals(before.third, dao.allSyncIds())
+    }
+
     @Test fun aRestoreThatFailsChangesNothing() = runBlocking {
         val dao = db.dao()
         ledger.addExpense(Expense(amountMinor = 1, currency = "INR", categoryId = 1, note = "", occurredAt = 1, createdAt = 1))
