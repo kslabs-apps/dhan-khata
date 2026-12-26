@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Forgot PIN?** On Android 11 or newer the phone's own lock (its PIN, pattern, password, fingerprint or face) lets you set a new PIN or pattern; your data stays. Whoever knows the phone's PIN can then open the app; "Reset with the phone's lock" under App lock switches it off. Your present lock stays as it is.
+
 ## [0.8.0] - 2026-12-22
 
 - **Duplicate-free import & sync IDs:** upgraded schema with permanent sync IDs so importing adds only new entries and warns before creating duplicates, with an import scope helper line.

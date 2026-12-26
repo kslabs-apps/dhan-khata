@@ -1,5 +1,6 @@
 package com.ks.expense.lock
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,11 +22,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +47,17 @@ import com.ks.utility.applock.Lockout
 import com.ks.utility.applock.LockoutStatus
 import com.ks.utility.applock.PatternPad
 import com.ks.utility.applock.PatternPadLabels
+import com.ks.utility.applock.PhoneLock
 import com.ks.utility.applock.PinPad
 import com.ks.utility.applock.PinPadLabels
-import com.ks.utility.applock.SecureWindow
+import com.ks.utility.applock.RecoveryResult
 import com.ks.utility.applock.Secrets
+import com.ks.utility.applock.SecureWindow
 import com.ks.utility.applock.askBiometric
+import com.ks.utility.applock.askPhoneLock
 import com.ks.utility.applock.findFragmentActivity
+import com.ks.utility.applock.phoneLock
+import com.ks.utility.applock.rememberPhoneLock
 import com.ks.utility.applock.wipe
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -113,6 +121,12 @@ private fun LockPage(title: String, message: String?, busy: Boolean, content: @C
 /** In front of the app until the PIN, the pattern or the fingerprint or face is right. */
 @Composable
 fun LockScreen(lock: AppLock, kind: LockKind) {
+    val newLock by lock.newLock.collectAsState()
+    if (newLock) {
+        BackHandler { lock.cancelNewLock() }
+        ChooseLockScreen(kind, R.string.recovery_new_intro, save = lock::setNewLock, onCancel = lock::cancelNewLock)
+        return
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val notice = rememberLockNotice(lock.lockout)
@@ -126,12 +140,31 @@ fun LockScreen(lock: AppLock, kind: LockKind) {
         lock.unlockWithBiometric { askBiometric(activity, title, useSecret, it, lock.lockout) }
         biometric = lock.biometricOffered()
     }
+    var noHelp by remember { mutableStateOf<Int?>(null) }
+    val phoneTitle = stringResource(R.string.recovery_prompt)
+    suspend fun forgot() {
+        noHelp = if (lock.recovery.usable()) {
+            val activity = context.findFragmentActivity() ?: return
+            when (lock.recover { askPhoneLock(activity, phoneTitle, it) }) {
+                RecoveryResult.OPENED -> null
+                RecoveryResult.CLOSED -> R.string.forgot_closed
+                RecoveryResult.GONE -> R.string.forgot_gone
+                RecoveryResult.NOT_NOW -> R.string.forgot_not_now
+            }
+        } else {
+            when (phoneLock(context)) {
+                PhoneLock.READY -> R.string.forgot_off
+                PhoneLock.NONE -> R.string.forgot_no_phone_lock
+                PhoneLock.NOT_SUPPORTED -> R.string.forgot_old_android
+            }
+        }
+    }
     // The button comes and goes with the waits; the phone's prompt is shown once by itself.
     LaunchedEffect(notice.canTry) { biometric = lock.biometricOffered() }
     LaunchedEffect(Unit) { if (lock.biometricOffered()) askForBiometric() }
 
     LockPage(title, if (unreadable) stringResource(R.string.lock_unreadable) else notice.text() ?: enterText(kind), busy) {
-        SecretPad(kind, enabled = notice.canTry && !unreadable) { secret ->
+        SecretPad(kind, enabled = notice.canTry) { secret ->
             busy = true
             scope.launch {
                 val result = lock.unlock(secret)
@@ -145,6 +178,17 @@ fun LockScreen(lock: AppLock, kind: LockKind) {
                 Text(stringResource(R.string.lock_biometric_button))
             }
         }
+        TextButton(onClick = { scope.launch { forgot() } }, modifier = Modifier.padding(top = 16.dp).testTag("forgot")) {
+            Text(stringResource(if (kind.pinLength == null) R.string.forgot_pattern else R.string.forgot_pin))
+        }
+        noHelp?.let {
+            Text(
+                stringResource(it) + if (it == R.string.forgot_closed || it == R.string.forgot_not_now) "" else "\n\n" + stringResource(R.string.forgot_only_way),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("noHelp"),
+            )
+        }
     }
 }
 
@@ -156,7 +200,7 @@ fun ConfirmLockScreen(lock: AppLock, kind: LockKind, onRight: suspend () -> Unit
     var busy by remember { mutableStateOf(false) }
     var unreadable by remember { mutableStateOf(false) }
     LockPage(stringResource(R.string.lock_confirm_title), if (unreadable) stringResource(R.string.lock_unreadable) else notice.text() ?: enterText(kind), busy) {
-        SecretPad(kind, enabled = notice.canTry && !unreadable) { secret ->
+        SecretPad(kind, enabled = notice.canTry) { secret ->
             busy = true
             scope.launch {
                 val result = lock.check(secret)
@@ -173,14 +217,36 @@ fun ConfirmLockScreen(lock: AppLock, kind: LockKind, onRight: suspend () -> Unit
     }
 }
 
-/** Choosing a new PIN or pattern: its kind, then entering it twice. */
+/** The first PIN or pattern, or another one after the present one was right. */
+@Composable
+fun SetLockScreen(lock: AppLock, onDone: () -> Unit, onCancel: () -> Unit) {
+    val present = remember { lock.kind.value }
+    var choice by rememberSaveable { mutableStateOf(true) }
+    val recovery by lock.recovery.state.collectAsState()
+    val first = choice && rememberPhoneLock() == PhoneLock.READY
+    ChooseLockScreen(
+        present ?: LockKind.PIN_4,
+        intro = if (if (present == null) first else recovery.on) null else R.string.lock_no_recovery,
+        save = { kind, secret -> lock.set(kind, secret, withRecovery = first.takeIf { present == null }).also { if (it) onDone() } },
+        onCancel = onCancel,
+        options = { if (present == null) RecoverySwitch(choice) { choice = it } },
+    )
+}
+
+/** Choosing a new PIN or pattern: its kind, then entering it twice. [intro] is shown until there is something to say. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChooseLockScreen(lock: AppLock, onDone: () -> Unit, onCancel: () -> Unit) {
+private fun ChooseLockScreen(
+    present: LockKind,
+    intro: Int?,
+    save: suspend (LockKind, CharArray) -> Boolean,
+    onCancel: () -> Unit,
+    options: @Composable () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
-    var kind by remember { mutableStateOf(lock.kind.value ?: LockKind.PIN_4) }
+    var kind by remember { mutableStateOf(present) }
     var first by remember { mutableStateOf<CharArray?>(null) }
-    var message by remember { mutableIntStateOf(R.string.lock_no_recovery) }
+    var message by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { first?.wipe() } }
 
@@ -206,20 +272,21 @@ fun ChooseLockScreen(lock: AppLock, onDone: () -> Unit, onCancel: () -> Unit) {
                 first = null
                 busy = true
                 scope.launch {
-                    if (lock.set(kind, secret)) onDone() else message = R.string.lock_not_saved
+                    if (!save(kind, secret)) message = R.string.lock_not_saved
                     busy = false
                 }
             }
         }
     }
 
-    LockPage(stringResource(R.string.lock_choose_title), stringResource(message), busy) {
+    LockPage(stringResource(R.string.lock_choose_title), (message ?: intro)?.let { stringResource(it) }, busy) {
         // The kinds stay in place while confirming, so that the pad does not move between the two entries.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.padding(bottom = 16.dp)) {
             LockKind.entries.forEach {
                 FilterChip(selected = it == kind, enabled = first == null, onClick = { kind = it }, label = { Text(kindText(it)) })
             }
         }
+        options()
         SecretPad(kind, enabled = true, onDone = ::entered)
         CancelButton(onCancel)
     }

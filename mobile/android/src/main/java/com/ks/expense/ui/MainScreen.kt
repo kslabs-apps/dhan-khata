@@ -70,6 +70,11 @@ import java.io.Serializable
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import com.ks.expense.lock.LockPage
+import com.ks.expense.lock.LockSettingsPage
+import com.ks.expense.lock.RecoveryNoticeCard
 
 /** The five places of the bottom bar. */
 enum class Tab(val label: Int) {
@@ -161,6 +166,15 @@ fun MainScreen(
 
     val openEntry = { entry: TransactionEntity -> sheet = Sheet.Edit(entry.id) }
     val quickAdd = { sheet = Sheet.Add(EntryStart(quickTypes(all))) }
+    // "Switch off" in the line about the phone's lock on Home.
+    var recoveryOff by remember { mutableStateOf(false) }
+    if (recoveryOff) {
+        LockSettingsPage(lock, LockPage.RECOVERY_OFF, onOpen = {}, onClose = { message ->
+            recoveryOff = false
+            if (message != null) scope.launch { snackbar.showSnackbar(message) }
+        })
+        return
+    }
     // Each place keeps how far it was scrolled while another one is open.
     val places = rememberSaveableStateHolder()
     val page = pages.lastOrNull()
@@ -207,13 +221,18 @@ fun MainScreen(
             ) { padding ->
                 val o = overview
                 when (tab) {
-                    Tab.HOME -> HomeTab(
-                        store, zone, today, o, names, budgets.firstOrNull { it.categoryId == null }, defaultCurrency, remindersOn, padding,
-                        onBudget = { budgetTarget = OVERALL },
-                        onDue = { open(if (it.kind == DueKind.CARD) Page.Account(it.id) else Page.Emi(it.id)) },
-                        onRemind = { switchReminders(true) },
-                        onOpen = openEntry,
-                    )
+                    Tab.HOME -> Column(Modifier.padding(top = padding.calculateTopPadding())) {
+                        RecoveryNoticeCard(lock, onSwitchOff = { recoveryOff = true })
+                        val sides = LocalLayoutDirection.current
+                        HomeTab(
+                            store, zone, today, o, names, budgets.firstOrNull { it.categoryId == null }, defaultCurrency, remindersOn,
+                            PaddingValues(padding.calculateStartPadding(sides), 0.dp, padding.calculateEndPadding(sides), padding.calculateBottomPadding()),
+                            onBudget = { budgetTarget = OVERALL },
+                            onDue = { open(if (it.kind == DueKind.CARD) Page.Account(it.id) else Page.Emi(it.id)) },
+                            onRemind = { switchReminders(true) },
+                            onOpen = openEntry,
+                        )
+                    }
                     Tab.INSIGHTS -> InsightsTab(store, zone, today, budgets, names.categories, defaultCurrency, padding) { budgetTarget = it.id }
                     Tab.PEOPLE -> if (o != null) {
                         PeopleScreen(o, defaultCurrency, padding, { open(Page.Account(it)) }) { sheet = Sheet.Account(null, AccountType.PERSON_IOU) }

@@ -1,0 +1,50 @@
+package com.ks.expense
+
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assume.assumeTrue
+
+/** The phone's own PIN in a test. Only on an emulator without one: a real phone's lock is never touched. */
+object PhonePin {
+    private var pin: String? = null
+
+    fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command))
+            .use { it.readBytes().decodeToString() }
+
+    fun onlyOnAnEmulatorWithoutALock(isSecure: Boolean) = assumeTrue("ranchu" in Build.HARDWARE && !isSecure)
+
+    fun set(new: String) {
+        shell("locksettings set-pin ${pin?.let { "--old $it " }.orEmpty()}$new")
+        pin = new
+    }
+
+    fun clear() {
+        pin?.let { shell("locksettings clear --old $it") }
+        pin = null
+    }
+
+    private fun asked() = shell("dumpsys window displays").lineSequence().any { "mCurrentFocus" in it && ("BiometricPrompt" in it || "ConfirmDeviceCredential" in it || "AuthContainer" in it) }
+
+    private fun waitFor(what: Boolean) {
+        val end = System.currentTimeMillis() + 15_000
+        while (asked() != what) {
+            check(System.currentTimeMillis() < end) { "the phone's question: expected $what; " + shell("dumpsys window displays").lineSequence().filter { "mCurrentFocus" in it }.joinToString() }
+            Thread.sleep(200)
+        }
+    }
+
+    /** Answers Android's question with the phone's PIN, or closes it. */
+    fun answer(right: Boolean) {
+        waitFor(true)
+        Thread.sleep(1_000)
+        if (right) {
+            shell("input text $pin")
+            shell("input keyevent KEYCODE_ENTER")
+        } else {
+            shell("input keyevent KEYCODE_BACK")
+        }
+        waitFor(false)
+    }
+}
