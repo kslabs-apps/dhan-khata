@@ -1,6 +1,7 @@
 # 2026-12-26
 
 * **Update**: [App lock](app-lock.md) (Spec 46, owner, 2026-12-26): "Forgot PIN?" through the phone's own lock on Android 11 and later. No schema change, no new dependency.
+* **Update**: Restoring a backup works again ([Issues](issues.md) `EM-017`): `ExpenseDao` writes plain inserts, and its save functions no longer use `@Upsert`. No schema change. `CHANGELOG.md` has version 0.9.0.
 
 # 2026-12-22
 

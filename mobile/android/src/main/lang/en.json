@@ -163,7 +163,7 @@
   "recovery.oldAndroid": "Off: this needs Android 11 or newer.",
   "recovery.prompt": "Set a new lock for Dhan Khata",
   "recovery.newIntro": "The phone's lock was confirmed. Choose a new PIN or pattern; your data stays as it was.",
-  "recovery.prepared": "New: if you forget this app's lock, the phone's lock lets you set a new one. Whoever knows the phone's PIN can open this app.",
+  "recovery.prepared": "Now on: if you forget this app's lock, the phone's lock lets you set a new one. Whoever knows the phone's PIN can open this app.",
   "recovery.switchOff": "Switch off",
   "recovery.removed": "The phone's lock was removed, so “Reset with the phone's lock” is now off. You can switch it on again in Settings.",
   "recovery.turnOn": "Switch on “Reset with the phone's lock”",

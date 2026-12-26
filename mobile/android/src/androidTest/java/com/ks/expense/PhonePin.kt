@@ -27,12 +27,17 @@ object PhonePin {
 
     private fun asked() = shell("dumpsys window displays").lineSequence().any { "mCurrentFocus" in it && ("BiometricPrompt" in it || "ConfirmDeviceCredential" in it || "AuthContainer" in it) }
 
-    private fun waitFor(what: Boolean) {
-        val end = System.currentTimeMillis() + 15_000
+    private fun comes(what: Boolean, millis: Long): Boolean {
+        val end = System.currentTimeMillis() + millis
         while (asked() != what) {
-            check(System.currentTimeMillis() < end) { "the phone's question: expected $what; " + shell("dumpsys window displays").lineSequence().filter { "mCurrentFocus" in it }.joinToString() }
+            if (System.currentTimeMillis() > end) return false
             Thread.sleep(200)
         }
+        return true
+    }
+
+    private fun waitFor(what: Boolean) = check(comes(what, 15_000)) {
+        "the phone's question: expected $what; " + shell("dumpsys window displays").lineSequence().filter { "mCurrentFocus" in it }.joinToString()
     }
 
     /** Answers Android's question with the phone's PIN, or closes it. */
@@ -40,8 +45,13 @@ object PhonePin {
         waitFor(true)
         Thread.sleep(1_000)
         if (right) {
-            shell("input text $pin")
-            shell("input keyevent KEYCODE_ENTER")
+            // A busy emulator may lose keys typed before the field is ready: emptied and typed once more then.
+            for (attempt in 1..3) {
+                shell("input keyevent" + " KEYCODE_DEL".repeat(8))
+                shell("input text $pin")
+                shell("input keyevent KEYCODE_ENTER")
+                if (comes(false, 5_000)) break
+            }
         } else {
             shell("input keyevent KEYCODE_BACK")
         }

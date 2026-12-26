@@ -74,11 +74,13 @@ class AppLock(context: Context) {
     /** How long the app may be out of sight before it locks; one of [GRACES]. */
     val graceSeconds: StateFlow<Int> = _graceSeconds.asStateFlow()
 
+    private val recoveryStorage = PrefsRecoveryStorage(prefs)
+
     /**
      * "Forgot PIN?" through the phone's own lock (ks-core specs/applock-android.md). What it seals means
      * nothing: that only the phone's lock can open it again, and that it matches its digest, is the proof.
      */
-    val recovery = PhoneLockRecovery("app-lock-recovery", PrefsRecoveryStorage(prefs), context, keepDigest = true)
+    val recovery = PhoneLockRecovery("app-lock-recovery", recoveryStorage, context, keepDigest = true)
 
     private val _newLock = MutableStateFlow(false)
 
@@ -100,7 +102,8 @@ class AppLock(context: Context) {
             lockout.reset()
             save { putString(KIND, kind.name).putString(VERIFIER, sealed.text()) }
             _kind.value = kind
-            if (withRecovery == true) recovery.turnOn(token())
+            // It was wanted: if it fails now, the next normal unlock tries again.
+            if (withRecovery == true && !recovery.turnOn(token())) recoveryStorage.undecided()
             true
         } catch (_: Exception) { // the Keystore or the storage failed
             false
@@ -277,6 +280,12 @@ private class PrefsRecoveryStorage(private val prefs: SharedPreferences) : Recov
     @SuppressLint("ApplySharedPref", "UseKtx")
     override fun write(text: String) {
         if (!prefs.edit().putString("recovery", text).commit()) throw IOException("The recovery was not saved")
+    }
+
+    /** As if nobody had decided about the recovery yet: the next normal unlock prepares it, and says so. */
+    @SuppressLint("ApplySharedPref", "UseKtx")
+    fun undecided() {
+        prefs.edit().remove("recovery").commit()
     }
 }
 

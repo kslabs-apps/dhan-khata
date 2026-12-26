@@ -2,7 +2,12 @@
 
 ## [Unreleased]
 
-- **Forgot PIN?** On Android 11 or newer the phone's own lock (its PIN, pattern, password, fingerprint or face) lets you set a new PIN or pattern; your data stays. Whoever knows the phone's PIN can then open the app; "Reset with the phone's lock" under App lock switches it off. Your present lock stays as it is.
+## [0.9.0] - 2026-12-26
+
+- **Restoring a backup works again.** In version 0.8.0 it always failed and changed nothing; your backup files are fine. A deleted EMI payment can be entered again too.
+- **Forgot your PIN or pattern?** On Android 11 or newer, the phone's own lock (its PIN, pattern, password, fingerprint or face) now lets you set a new one. Your data stays. Your present lock stays as it is.
+- **You decide:** whoever knows the phone's PIN can open the app this way. "Reset with the phone's lock" under App lock switches it off. After this update it gets ready at your next normal unlock, and the app tells you so.
+- **Smaller download:** a part that only very old Intel devices used is left out.
 
 ## [0.8.0] - 2026-12-22
 

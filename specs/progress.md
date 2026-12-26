@@ -7,6 +7,16 @@ tags: [progress, plan, hand-over]
 
 # Progress
 
+## Version 0.9.0: Forgot PIN, and restoring works again (2026-12-26)
+
+On the branch `feat/forgot-pin`: [App lock](app-lock.md) and [Issues](issues.md) `EM-017`. ks-utility points at the unreleased branch `feat/forgot-pin` of ks-core.
+
+Checked on emulators on 2026-12-26: the device tests and the self-test on Android 16, `ForgotPinTest` and the self-test on Android 17, and an update from a build of 0.8.0 to a build of this branch, both minified, as the DEV app with a throwaway key: the expense was there, the old PIN worked, the notice came, "Forgot PIN?" set a new one, and a backup that 0.8.0 could not restore was restored. Not checked: a real phone with a real fingerprint, and the update of the released app itself, which needs the release key.
+
+**Next step:** ks-core's pull request and release, then this submodule at that release and the date of 0.9.0 in `CHANGELOG.md`; a check on a real phone by the owner; the release, with the owner's approval.
+
+## Version 2
+
 Updated 2026-12-17. Both halves of [Build plan v2](plan-v2.md) are built. They are merged into `main`. The branch `fix/owner-rules` has the rules the owner decided on 2026-12-17: refunds on the last or the next bill as the person answers, EMIs in the card's limit, and the account of a recurring expense.
 
 ## State

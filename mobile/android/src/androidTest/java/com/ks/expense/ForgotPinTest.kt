@@ -147,6 +147,22 @@ class ForgotPinTest {
         assertEquals(RecoveryState(on = false, RecoveryNotice.PHONE_LOCK_REMOVED), lock.recovery.state.value)
     }
 
+    @Test fun aRecoveryThatFailedAtTheSetupIsTriedAgainOnlyIfItWasWanted() {
+        for (wanted in listOf(true, false)) {
+            PhonePin.clear() // so it cannot be switched on with the lock
+            runBlocking { assertTrue(lock.set(LockKind.PIN_4, "2580".toCharArray(), wanted)) }
+            assertFalse(lock.recovery.state.value.on)
+            PhonePin.set("1234")
+            runBlocking { assertEquals(LockResult.RIGHT, lock.unlock("2580".toCharArray())) }
+            if (wanted) {
+                until { lock.recovery.state.value == RecoveryState(on = true, RecoveryNotice.PREPARED) }
+            } else {
+                Thread.sleep(3_000)
+                assertEquals(RecoveryState(on = false, null), lock.recovery.state.value)
+            }
+        }
+    }
+
     @Test fun switchedOffOrWithoutALockItsKeyIsGone() = locked(LockKind.PIN_4, "2580") {
         assertTrue(recoveryKey())
         assertTrue(runBlocking { lock.setRecovery(on = false) })
