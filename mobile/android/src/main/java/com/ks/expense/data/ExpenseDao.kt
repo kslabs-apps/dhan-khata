@@ -7,7 +7,6 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
-import androidx.room.Upsert
 import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.ImportPlan
 import com.ks.expense.ledger.TxType
@@ -19,6 +18,11 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
+/**
+ * Every `@Insert` is a plain INSERT (`NONE`; a conflict still fails). Room's default, `INSERT OR ABORT`, also rules
+ * inside the triggers of [com.ks.expense.core.SyncSchema], whose `OR IGNORE` then no longer holds. The save functions
+ * update or insert by hand, because Room cannot make a plain insert and an `@Upsert` of one entity in one DAO.
+ */
 @Dao
 abstract class ExpenseDao {
     /** Transactions with [from] ≤ time < [to] (UTC millis), newest first. */
@@ -43,11 +47,16 @@ abstract class ExpenseDao {
     abstract suspend fun allTransactions(): List<TransactionEntity>
 
     // Writing goes through TransactionRepository, which works out the day, month and year.
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     abstract suspend fun insertTransaction(entry: TransactionEntity)
 
-    @Upsert
-    abstract suspend fun saveTransaction(entry: TransactionEntity)
+    @Update
+    protected abstract suspend fun updateTransaction(entry: TransactionEntity): Int
+
+    @Transaction
+    open suspend fun saveTransaction(entry: TransactionEntity) {
+        if (updateTransaction(entry) == 0) insertTransaction(entry)
+    }
 
     /** A transaction and the rule that repeats it, both or none. A rule that is there already stays as it is: it may have moved on. */
     @Transaction
@@ -80,8 +89,13 @@ abstract class ExpenseDao {
     @Query("SELECT * FROM accounts WHERE id = :id")
     abstract suspend fun account(id: String): AccountEntity?
 
-    @Upsert
-    abstract suspend fun saveAccount(account: AccountEntity)
+    @Update
+    protected abstract suspend fun updateAccount(account: AccountEntity): Int
+
+    @Transaction
+    open suspend fun saveAccount(account: AccountEntity) {
+        if (updateAccount(account) == 0) insertAccounts(listOf(account))
+    }
 
     @Query("SELECT * FROM credit_card_meta ORDER BY account_id")
     abstract suspend fun allCards(): List<CreditCardMetaEntity>
@@ -92,8 +106,13 @@ abstract class ExpenseDao {
     @Query("SELECT * FROM credit_card_meta")
     abstract fun cards(): Flow<List<CreditCardMetaEntity>>
 
-    @Upsert
-    protected abstract suspend fun saveCard(card: CreditCardMetaEntity)
+    @Update
+    protected abstract suspend fun updateCard(card: CreditCardMetaEntity): Int
+
+    @Transaction
+    protected open suspend fun saveCard(card: CreditCardMetaEntity) {
+        if (updateCard(card) == 0) insertCards(listOf(card))
+    }
 
     /** An account, and for a card its days and limit. */
     @Transaction
@@ -142,8 +161,13 @@ abstract class ExpenseDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE emi_plan_id = :id")
     abstract suspend fun emiPayments(id: String): Int
 
-    @Upsert
-    abstract suspend fun saveEmiPlan(plan: EmiPlanEntity)
+    @Update
+    protected abstract suspend fun updateEmiPlan(plan: EmiPlanEntity): Int
+
+    @Transaction
+    open suspend fun saveEmiPlan(plan: EmiPlanEntity) {
+        if (updateEmiPlan(plan) == 0) insertEmiPlans(listOf(plan))
+    }
 
     /**
      * A payment of an EMI and the plan after it, together; [pay] makes both from the plan as it is now. A plan
@@ -192,7 +216,7 @@ abstract class ExpenseDao {
     @Query("SELECT * FROM category ORDER BY sort, id")
     abstract suspend fun allCategories(): List<Category>
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     abstract suspend fun insertCategory(category: Category): Long
 
     @Update
@@ -251,7 +275,7 @@ abstract class ExpenseDao {
     @Query("DELETE FROM budget WHERE category_id = :categoryId")
     protected abstract suspend fun deleteCategoryBudget(categoryId: Long)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     protected abstract suspend fun insertBudget(budget: Budget)
 
     /** Sets or, with [amountMinor] null, removes the budget for [categoryId] (null: the whole month). */
@@ -267,10 +291,10 @@ abstract class ExpenseDao {
     @Query("SELECT * FROM recurring_rule ORDER BY id")
     abstract suspend fun allRecurringRules(): List<RecurringRule>
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     abstract suspend fun insertRule(rule: RecurringRule): Long
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     abstract suspend fun insertRules(rules: List<RecurringRule>)
 
     @Update
@@ -333,25 +357,25 @@ abstract class ExpenseDao {
         return added
     }
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     protected abstract suspend fun insertBudgets(budgets: List<Budget>)
 
     @Query("DELETE FROM budget")
     protected abstract suspend fun deleteAllBudgets()
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     protected abstract suspend fun insertCategories(categories: List<Category>)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     protected abstract suspend fun insertTransactions(entries: List<TransactionEntity>)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     protected abstract suspend fun insertAccounts(accounts: List<AccountEntity>)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     protected abstract suspend fun insertCards(cards: List<CreditCardMetaEntity>)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.NONE)
     protected abstract suspend fun insertEmiPlans(plans: List<EmiPlanEntity>)
 
     @Query("DELETE FROM transactions")
