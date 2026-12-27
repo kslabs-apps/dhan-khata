@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-26
+## [0.9.0] - 2026-12-27
 
 - **Restoring a backup works again.** In version 0.8.0 it always failed and changed nothing; your backup files are fine. A deleted EMI payment can be entered again too.
 - **Forgot your PIN or pattern?** On Android 11 or newer, the phone's own lock (its PIN, pattern, password, fingerprint or face) now lets you set a new one. Your data stays. Your present lock stays as it is.
