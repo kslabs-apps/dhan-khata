@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.ks.expense.R
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -210,7 +212,7 @@ fun KhataHeatmapCalendar(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Less", style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceMuted, modifier = Modifier.padding(end = 6.dp))
+                Text(stringResource(R.string.insights_chart_less), style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceMuted, modifier = Modifier.padding(end = 6.dp))
                 listOf(0f, 0.25f, 0.50f, 0.75f, 1.0f).forEach { level ->
                     Canvas(modifier = Modifier.padding(horizontal = 2.dp).size(12.dp)) {
                         drawRoundRect(
@@ -219,7 +221,7 @@ fun KhataHeatmapCalendar(
                         )
                     }
                 }
-                Text("More", style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceMuted, modifier = Modifier.padding(start = 6.dp))
+                Text(stringResource(R.string.insights_chart_more), style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceMuted, modifier = Modifier.padding(start = 6.dp))
             }
         }
 
@@ -244,7 +246,7 @@ fun KhataHeatmapCalendar(
                             color = palette.onSurface,
                         )
                         Text(
-                            text = if (cell.txCount <= 0) "No transactions" else "${cell.txCount} ${if (cell.txCount == 1) "transaction" else "transactions"}",
+                            text = if (cell.txCount <= 0) stringResource(R.string.insights_chart_no_tx) else stringResource(R.string.insights_chart_tx_count, cell.txCount),
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.onSurfaceMuted,
                         )

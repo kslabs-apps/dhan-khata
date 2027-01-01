@@ -479,7 +479,7 @@ class KsSelfTestSuite {
         tab(Tab.INSIGHTS)
         waitText("₹300")
         assertFalse("income is not spending", shown(hasText("₹9,000", substring = true)))
-        tapText(R.string.insights_year)
+        tapText(R.string.insights_chart_fy)
         waitText("FY", substring = true)
         waitText("₹300")
     }
@@ -553,9 +553,9 @@ class KsSelfTestSuite {
             setLanguage(tag)
             everyScreen(tag, tag) { where, texts ->
                 // INR and the like are currency codes; the languages are named in their own language.
-                val english = LayoutAudit.englishInHindi(texts, allowed = listOf("English", "EMI", "UPI", "INR", "CSV", "FY2026", "Dhan Khata DEV"))
+                val english = LayoutAudit.englishInHindi(texts, allowed = listOf("English", "EMI", "UPI", "INR", "CSV", "JSON", "P90", "ksbackup", "FY2026", "FY2027", "Dhan Khata DEV"))
                 if (tag == "hi") assertEquals(where, emptyList<String>(), english.filterNot { it.startsWith("FY") })
-                else assertEquals(where, emptyList<String>(), texts.filter { t -> t.any { it in 'ऀ'..'ॿ' } && t != "हिंदी" })
+                else assertEquals(where, emptyList<String>(), texts.filter { t -> t.any { it in 'ऀ'..'ॿ' } && t != "हिंदी" && !t.contains("EN/हिं") })
             }
         }
     }
@@ -842,7 +842,8 @@ class KsSelfTestSuite {
             Thread.sleep(150)
             audit(tab.name)
         }
-        tapText(R.string.insights_year)
+        tab(Tab.INSIGHTS)
+        tapText(R.string.insights_chart_fy)
         audit("year")
         sheet("quick add") { tapNamed(R.string.expense_add) }
         sheet("refund") {

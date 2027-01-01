@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.5.1] - 2027-01-01
+
+- **Full Hindi chart localization & Pixel 11 self-test:** localized all v2.5 Canvas chart labels and accessibility text in Hindi (`lang.mjs check` OK), updated to `ks-core v0.43.0`, and verified the full `KsSelfTestSuite` + SQLCipher `MigrationTest` on real hardware.
+
 ## [2.5.0] - 2027-01-01
 
 - **Emerald Ledger Dashboard & 4 Pure-Compose Canvas Charts:** revamped Home (`This Month`, `FY`, `Lifetime` KPI strip, `Budget Pace Arc`, Due Soon/Subscriptions with `Autopay` & `Lifetime ₹`, persistent Voice/Split bar) and Insights (5 period filters, interactive Category Donut with `< 4%` grouping, 12-Month Stacked/Dual Bars, Ticket-Size Histogram with median/P90, Multi-Year Cashflow + YoY deltas, and toggleable Khata Daily Heatmap Calendar). Zero third-party chart libraries.

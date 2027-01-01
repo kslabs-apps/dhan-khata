@@ -791,7 +791,15 @@ private fun InsightsTab(
     }
     val categoryList = remember(categories) { categories.values.toList() }
     val donutSlices = remember(scopedEntries, categoryList, defaultCurrency, resources) {
-        Analytics.donutSlices(scopedEntries, categoryList, defaultCurrency, resources::categoryLabel)
+        Analytics.donutSlices(
+            entries = scopedEntries,
+            categories = categoryList,
+            currency = defaultCurrency,
+            categoryLabel = resources::categoryLabel,
+            emiOtherLabel = resources.getString(R.string.insights_chart_emi_other),
+            otherLabel = resources.getString(R.string.insights_chart_other),
+            otherGroupLabel = { n -> resources.getString(R.string.insights_chart_other_group, n.toString()) },
+        )
     }
     val monthlyStacks = remember(allTransactions, period.start, periodFilter, defaultCurrency) {
         Analytics.twelveMonthStacks(

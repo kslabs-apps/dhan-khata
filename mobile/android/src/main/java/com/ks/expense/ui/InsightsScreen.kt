@@ -154,12 +154,13 @@ fun InsightsScreen(
         chartDonutSlices.firstOrNull { it.id == id }?.label
     }
 
-    val yoyDeltas = remember(yearlyCashflow, resolvedCategories) {
+    val emiOtherText = stringResource(R.string.insights_chart_emi_other)
+    val yoyDeltas = remember(yearlyCashflow, resolvedCategories, emiOtherText) {
         AnalyticsAdapters.yoyCategoryDeltas(
             rows = yearlyCashflow,
             categories = resolvedCategories,
             categoryLabel = { it.name ?: it.builtinKey ?: "Category" },
-            otherLabel = otherText,
+            otherLabel = emiOtherText,
         )
     }
 
