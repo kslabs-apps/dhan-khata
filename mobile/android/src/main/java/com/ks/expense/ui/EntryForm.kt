@@ -77,7 +77,7 @@ private fun TxType.slots(): Pair<Slot, Slot?> = when (this) {
     TxType.TRANSFER -> Slot.FROM to Slot.INTO
     TxType.IOU_LENT, TxType.IOU_REPAID_BY_ME -> Slot.FROM to Slot.PERSON
     TxType.IOU_REPAID, TxType.IOU_BORROWED -> Slot.PERSON to Slot.INTO
-    TxType.IOU_WRITEOFF -> Slot.PERSON to null
+    TxType.IOU_WRITEOFF, TxType.EXPENSE_BY_PERSON -> Slot.PERSON to null
     TxType.CARD_BILL -> Slot.FROM to Slot.CARD
 }
 

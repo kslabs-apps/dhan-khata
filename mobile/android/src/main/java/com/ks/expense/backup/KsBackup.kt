@@ -1,11 +1,13 @@
 package com.ks.expense.backup
 
+import com.ks.expense.backup.MiniJson.optStringOrNull
+import com.ks.expense.backup.MiniJson.requireInt
+import com.ks.expense.backup.MiniJson.requireObject
+import com.ks.expense.backup.MiniJson.requireString
 import com.ks.utility.applock.Kdf
 import com.ks.utility.applock.wipe
 import com.ks.utility.file.FileResult
 import com.ks.utility.file.crypto.ChunkedAesGcm
-import org.json.JSONException
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -39,17 +41,16 @@ sealed interface BackupRead {
 /**
  * The `.ksbackup` file (specs/backup.md): a zip with `manifest.json`, `database.enc`, `settings.enc` and
  * `checksums.sha256`. The two `.enc` files are AES-256-GCM (ks-utility's `KSENC1`) under a key made from
- * the backup password alone, so the file opens on any phone. The database is written as [BackupJson]:
- * no unencrypted copy ever touches the storage, and reading never opens a stranger's database file.
+ * the backup password alone, so the file opens on any phone.
  */
 object KsBackup {
     const val APP_ID = "com.ks.expense"
     const val FORMAT_VERSION = 1
 
-    /** Of the data inside: the database's version it came from. */
-    const val SCHEMA_VERSION = 5
+    /** Of the data inside: the Room database version it came from (v6 in Dhan Khata v2.5). */
+    const val SCHEMA_VERSION = 6
 
-    /** The first one a `.ksbackup` was written with. */
+    /** The first schema version a `.ksbackup` was written with (v4, v5, v6 all restore cleanly). */
     private const val OLDEST_SCHEMA_VERSION = 4
     const val MIN_PASSWORD = 8
 
@@ -68,30 +69,35 @@ object KsBackup {
     /** The whole file. [password] is wiped. */
     suspend fun write(data: BackupData, password: CharArray, appVersion: String, channel: String, now: Long): ByteArray {
         val salt = Kdf.newSalt()
-        val manifest = JSONObject()
-            .put("appId", APP_ID)
-            .put("appVersion", appVersion)
-            .put("formatVersion", FORMAT_VERSION)
-            .put("schemaVersion", SCHEMA_VERSION)
-            .put("createdAt", now)
-            .put("platform", "android")
-            .put("channel", channel)
-            .put("encrypted", true)
-            .put("cipher", "AES-256-GCM")
-            .put("kdf", JSONObject().put("name", "PBKDF2-HMAC-SHA256").put("rounds", Kdf.ITERATIONS).put("salt", Base64.getEncoder().encodeToString(salt)))
+        val manifest = MiniJson.obj(
+            "appId" to APP_ID,
+            "appVersion" to appVersion,
+            "formatVersion" to FORMAT_VERSION,
+            "schemaVersion" to SCHEMA_VERSION,
+            "createdAt" to now,
+            "platform" to "android",
+            "channel" to channel,
+            "encrypted" to true,
+            "cipher" to "AES-256-GCM",
+            "kdf" to MiniJson.obj(
+                "name" to "PBKDF2-HMAC-SHA256",
+                "rounds" to Kdf.ITERATIONS,
+                "salt" to Base64.getEncoder().encodeToString(salt),
+            ),
+        )
         val key = key(password, salt, Kdf.ITERATIONS)
         val files = linkedMapOf(
-            MANIFEST to manifest.toString(1).toByteArray(),
+            MANIFEST to MiniJson.stringify(manifest, indent = 1).toByteArray(),
             DATABASE to ChunkedAesGcm.encryptBytes(BackupJson.write(data.copy(defaultCurrency = null), now).toByteArray(), key),
             SETTINGS to ChunkedAesGcm.encryptBytes(
-                JSONObject().put("defaultCurrency", data.defaultCurrency ?: JSONObject.NULL).toString().toByteArray(),
+                MiniJson.stringify(MiniJson.obj("defaultCurrency" to data.defaultCurrency)).toByteArray(),
                 key,
             ),
         )
         files[CHECKSUMS] = files.entries.joinToString("") { (name, bytes) -> "${sha256(bytes)}  $name\n" }.toByteArray()
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
-            zip.setLevel(0) // encrypted bytes do not get smaller
+            zip.setLevel(0)
             for ((name, bytes) in files) {
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(bytes)
@@ -108,33 +114,32 @@ object KsBackup {
     suspend fun read(file: ByteArray, password: CharArray?, zone: ZoneId, maxBytes: Int): BackupRead {
         try {
             val files = unzip(file, maxBytes) ?: return BackupRead.Damaged
-            // The version first: a newer format may have other files.
-            val manifest = JSONObject(files[MANIFEST]?.decodeToString() ?: return BackupRead.Damaged)
-            if (manifest.getString("appId") != APP_ID) return BackupRead.Damaged
-            val versions = manifest.getInt("formatVersion") to manifest.getInt("schemaVersion")
+            val manifest = MiniJson.parseObject(files[MANIFEST]?.decodeToString() ?: return BackupRead.Damaged) ?: return BackupRead.Damaged
+            if (manifest.requireString("appId") != APP_ID) return BackupRead.Damaged
+            val versions = manifest.requireInt("formatVersion") to manifest.requireInt("schemaVersion")
             if (versions.first > FORMAT_VERSION || versions.second > SCHEMA_VERSION) return BackupRead.Newer
             if (versions.first != FORMAT_VERSION || versions.second < OLDEST_SCHEMA_VERSION || files.keys != NAMES) return BackupRead.Damaged
             val sums = (files.keys - CHECKSUMS).map { "${sha256(files.getValue(it))}  $it" }.toSet()
             if (files.getValue(CHECKSUMS).decodeToString().lines().filter { it.isNotEmpty() }.toSet() != sums) return BackupRead.Damaged
-            val kdf = manifest.getJSONObject("kdf")
-            val rounds = kdf.getInt("rounds")
-            val salt = Base64.getDecoder().decode(kdf.getString("salt"))
-            if (kdf.getString("name") != "PBKDF2-HMAC-SHA256" || rounds !in Kdf.MIN_ITERATIONS..MAX_ROUNDS || salt.size != Kdf.SALT_BYTES) return BackupRead.Damaged
+            val kdf = manifest.requireObject("kdf")
+            val rounds = kdf.requireInt("rounds")
+            val salt = Base64.getDecoder().decode(kdf.requireString("salt"))
+            if (kdf.requireString("name") != "PBKDF2-HMAC-SHA256" || rounds !in Kdf.MIN_ITERATIONS..MAX_ROUNDS || salt.size != Kdf.SALT_BYTES) return BackupRead.Damaged
             if (password == null) return BackupRead.Locked
             if (password.isEmpty()) return BackupRead.WrongPassword
 
             val key = key(password, salt, rounds)
-            // The checksums fit, so bytes that do not open were sealed with another password.
             val settings = open(files.getValue(SETTINGS), key, MAX_SMALL) ?: return BackupRead.WrongPassword
             val database = open(files.getValue(DATABASE), key, maxBytes) ?: return BackupRead.Damaged
-            val currency = JSONObject(settings.decodeToString()).let { if (it.isNull("defaultCurrency")) null else it.getString("defaultCurrency") }
+            val settingsObj = MiniJson.parseObject(settings.decodeToString()) ?: return BackupRead.Damaged
+            val currency = settingsObj.optStringOrNull("defaultCurrency")
             val data = BackupJson.read(database.decodeToString(), zone)?.copy(defaultCurrency = currency)
             return if (data != null && data.isValid()) BackupRead.Ready(data) else BackupRead.Damaged
-        } catch (_: JSONException) {
+        } catch (_: MiniJson.JsonFormatException) {
             return BackupRead.Damaged
-        } catch (_: IOException) { // not a zip after all
+        } catch (_: IOException) {
             return BackupRead.Damaged
-        } catch (_: IllegalArgumentException) { // a salt or a name that is none
+        } catch (_: IllegalArgumentException) {
             return BackupRead.Damaged
         } finally {
             password?.wipe()
@@ -159,7 +164,6 @@ object KsBackup {
             is FileResult.Failure -> null
         }
 
-    /** The four files by name, or null when there are others, one twice, or more than [maxBytes] in all. */
     private fun unzip(file: ByteArray, maxBytes: Int): Map<String, ByteArray>? {
         val files = mutableMapOf<String, ByteArray>()
         ZipInputStream(file.inputStream()).use { zip ->
@@ -189,7 +193,6 @@ internal fun InputStream.readUpTo(limit: Int): ByteArray? {
     }
 }
 
-/** Bytes in memory for [ChunkedAesGcm], which reads from a channel. */
 private class BytesChannel(private val bytes: ByteArray) : SeekableByteChannel {
     private var at = 0L
     private var open = true

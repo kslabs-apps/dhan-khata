@@ -58,6 +58,7 @@ fun TxType.label(): Int = when (this) {
     TxType.IOU_BORROWED -> R.string.type_borrowed
     TxType.IOU_REPAID_BY_ME -> R.string.type_repaid_by_me
     TxType.IOU_WRITEOFF -> R.string.type_write_off
+    TxType.EXPENSE_BY_PERSON -> R.string.type_expense
     TxType.CARD_BILL -> R.string.type_card_bill
     TxType.EMI_PAYMENT -> R.string.type_emi_payment
 }
@@ -68,7 +69,7 @@ fun TxType.icon(): String = when (this) {
     TxType.CARD_REFUND -> "↩️"
     TxType.INCOME -> "💰"
     TxType.TRANSFER -> "🔁"
-    TxType.IOU_LENT, TxType.IOU_REPAID, TxType.IOU_BORROWED, TxType.IOU_REPAID_BY_ME, TxType.IOU_WRITEOFF -> "🤝"
+    TxType.IOU_LENT, TxType.IOU_REPAID, TxType.IOU_BORROWED, TxType.IOU_REPAID_BY_ME, TxType.IOU_WRITEOFF, TxType.EXPENSE_BY_PERSON -> "🤝"
     TxType.CARD_BILL -> "💳"
     TxType.EMI_PAYMENT -> "📅"
 }

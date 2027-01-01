@@ -1,97 +1,189 @@
 package com.ks.expense.backup
 
+import com.ks.expense.backup.MiniJson.list
+import com.ks.expense.backup.MiniJson.listIfPresent
+import com.ks.expense.backup.MiniJson.optBoolean
+import com.ks.expense.backup.MiniJson.optInt
+import com.ks.expense.backup.MiniJson.optLongOrNull
+import com.ks.expense.backup.MiniJson.optObject
+import com.ks.expense.backup.MiniJson.optStringOrNull
+import com.ks.expense.backup.MiniJson.requireArray
+import com.ks.expense.backup.MiniJson.requireBoolean
+import com.ks.expense.backup.MiniJson.requireInt
+import com.ks.expense.backup.MiniJson.requireLong
+import com.ks.expense.backup.MiniJson.requireString
+import com.ks.expense.backup.MiniJson.stringOrNull
 import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Budget
 import com.ks.expense.data.Category
+import com.ks.expense.data.CategoryKind
 import com.ks.expense.data.CreditCardMetaEntity
 import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.EmiPlanEntity
 import com.ks.expense.data.Expense
+import com.ks.expense.data.FriendGroupEntity
+import com.ks.expense.data.FriendGroupMemberEntity
 import com.ks.expense.data.RecurringRule
 import com.ks.expense.data.SyncIdEntity
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.data.TransactionRepository
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
 import java.time.ZoneId
 
-/** Everything in the app as JSON, written and read with Android's built-in org.json. */
+/** Everything in the app as portable JSON, read and written via pure-Kotlin [MiniJson]. */
 object BackupJson {
     const val FORMAT = "ks-expense-backup"
 
     /**
-     * 2 added budgets, 3 the default currency, 4 recurring expenses, 5 accounts, cards, EMIs and
-     * transactions of every type in place of expenses, and the account of a recurring expense. Older files still
-     * read; a recurring expense without an account is paid from the default one, and a refund that does not say
-     * which bill its purchase is on counts by its date. 6 added the sync id of every record.
+     * - 1: expenses + categories
+     * - 2: budgets
+     * - 3: defaultCurrency
+     * - 4: recurring rules
+     * - 5: accounts, cards, EMIs, full double-entry transactions
+     * - 6: syncIds
+     * - 7 (Dhan Khata v2.5): category `kind` & `colorIndex`, account `phone` & `repaymentBankId`,
+     *   transaction `splitGroupId` & `dueEpochDay`, and `friendGroups` (with memberIds).
      */
-    const val VERSION = 6
+    const val VERSION = 7
 
-    fun write(data: BackupData, createdAt: Long): String = JSONObject()
-        .put("format", FORMAT)
-        .put("version", VERSION)
-        .put("createdAt", createdAt)
-        .put("categories", data.categories.toJson {
-            put("id", it.id).putOrNull("builtinKey", it.builtinKey).putOrNull("name", it.name)
-                .put("icon", it.icon).put("hidden", it.hidden).put("sort", it.sort)
-        })
-        .put("accounts", data.accounts.toJson {
-            put("id", it.id).put("name", it.name).put("type", it.type.name).put("currency", it.currency)
-                .put("openingBalanceMinor", it.openingBalanceMinor).putOrNull("contactNote", it.contactNote)
-                .put("archived", it.isArchived).put("createdAt", it.createdAtEpochMs)
-        })
-        .put("cards", data.cards.toJson {
-            put("accountId", it.accountId).put("creditLimitMinor", it.creditLimitMinor)
-                .put("statementDay", it.statementDay).put("dueDay", it.dueDay)
-        })
-        .put("emiPlans", data.emiPlans.toJson {
-            put("id", it.id).put("title", it.title).put("sourceAccountId", it.sourceAccountId).put("currency", it.currency)
-                .put("principalMinor", it.principalMinor).put("annualInterestBps", it.annualInterestBps)
-                .put("emiAmountMinor", it.emiAmountMinor).put("totalMonths", it.totalMonths).put("paidMonths", it.paidMonths)
-                .put("debitDay", it.debitDay).put("nextDue", it.nextDueEpochDay).put("autoLog", it.autoLogOnDue).put("status", it.status.name)
-        })
-        // The day, month and financial year follow from the time, so they are worked out when reading.
-        .put("transactions", data.transactions.toJson {
-            put("id", it.id).put("type", it.txType.name).put("amountMinor", it.amountMinor).put("currency", it.currency)
-                .put("accountId", it.accountId).putOrNull("targetAccountId", it.targetAccountId)
-                .putOrNull("categoryId", it.categoryId).putOrNull("emiPlanId", it.emiPlanId)
-                .putOrNull("note", it.note).put("occurredAt", it.occurredAtMs).put("createdAt", it.createdAtEpochMs)
-                .putOrNull("refundStatementDay", it.refundStatementDay)
-        })
-        .put("budgets", data.budgets.toJson {
-            put("id", it.id).putOrNull("categoryId", it.categoryId).put("amountMinor", it.amountMinor).put("currency", it.currency)
-        })
-        .put("recurring", data.rules.toJson {
-            put("id", it.id).put("amountMinor", it.amountMinor).put("currency", it.currency).put("categoryId", it.categoryId)
-                .put("note", it.note).put("cycle", it.cycle).put("anchorDay", it.anchorDay).put("nextDue", it.nextDue)
-                .put("active", it.active).put("createdAt", it.createdAt).put("accountId", it.accountId)
-        })
-        .put("syncIds", data.syncIds.toJson {
-            put("kind", it.kind).put("id", it.localId).put("syncId", it.syncId)
-        })
-        .put("settings", JSONObject().putOrNull("defaultCurrency", data.defaultCurrency))
-        .toString(1)
+    fun write(data: BackupData, createdAt: Long): String {
+        val membersByGroup = data.friendGroupMembers.groupBy({ it.groupId }, { it.personAccountId })
+        val root = MiniJson.obj(
+            "format" to FORMAT,
+            "version" to VERSION,
+            "createdAt" to createdAt,
+            "categories" to data.categories.map {
+                MiniJson.obj(
+                    "id" to it.id,
+                    "builtinKey" to it.builtinKey,
+                    "name" to it.name,
+                    "icon" to it.icon,
+                    "hidden" to it.hidden,
+                    "sort" to it.sort,
+                    "kind" to it.kind,
+                    "colorIndex" to it.colorIndex,
+                )
+            },
+            "accounts" to data.accounts.map {
+                MiniJson.obj(
+                    "id" to it.id,
+                    "name" to it.name,
+                    "type" to it.type.name,
+                    "currency" to it.currency,
+                    "openingBalanceMinor" to it.openingBalanceMinor,
+                    "contactNote" to it.contactNote,
+                    "phone" to it.phone,
+                    "repaymentBankId" to it.repaymentBankId,
+                    "archived" to it.isArchived,
+                    "createdAt" to it.createdAtEpochMs,
+                )
+            },
+            "cards" to data.cards.map {
+                MiniJson.obj(
+                    "accountId" to it.accountId,
+                    "creditLimitMinor" to it.creditLimitMinor,
+                    "statementDay" to it.statementDay,
+                    "dueDay" to it.dueDay,
+                )
+            },
+            "emiPlans" to data.emiPlans.map {
+                MiniJson.obj(
+                    "id" to it.id,
+                    "title" to it.title,
+                    "sourceAccountId" to it.sourceAccountId,
+                    "currency" to it.currency,
+                    "principalMinor" to it.principalMinor,
+                    "annualInterestBps" to it.annualInterestBps,
+                    "emiAmountMinor" to it.emiAmountMinor,
+                    "totalMonths" to it.totalMonths,
+                    "paidMonths" to it.paidMonths,
+                    "debitDay" to it.debitDay,
+                    "nextDue" to it.nextDueEpochDay,
+                    "autoLog" to it.autoLogOnDue,
+                    "status" to it.status.name,
+                )
+            },
+            "transactions" to data.transactions.map {
+                MiniJson.obj(
+                    "id" to it.id,
+                    "type" to it.txType.name,
+                    "amountMinor" to it.amountMinor,
+                    "currency" to it.currency,
+                    "accountId" to it.accountId,
+                    "targetAccountId" to it.targetAccountId,
+                    "categoryId" to it.categoryId,
+                    "emiPlanId" to it.emiPlanId,
+                    "note" to it.note,
+                    "occurredAt" to it.occurredAtMs,
+                    "createdAt" to it.createdAtEpochMs,
+                    "refundStatementDay" to it.refundStatementDay,
+                    "splitGroupId" to it.splitGroupId,
+                    "dueEpochDay" to it.dueEpochDay,
+                )
+            },
+            "budgets" to data.budgets.map {
+                MiniJson.obj(
+                    "id" to it.id,
+                    "categoryId" to it.categoryId,
+                    "amountMinor" to it.amountMinor,
+                    "currency" to it.currency,
+                )
+            },
+            "recurring" to data.rules.map {
+                MiniJson.obj(
+                    "id" to it.id,
+                    "amountMinor" to it.amountMinor,
+                    "currency" to it.currency,
+                    "categoryId" to it.categoryId,
+                    "note" to it.note,
+                    "cycle" to it.cycle,
+                    "anchorDay" to it.anchorDay,
+                    "nextDue" to it.nextDue,
+                    "active" to it.active,
+                    "createdAt" to it.createdAt,
+                    "accountId" to it.accountId,
+                )
+            },
+            "friendGroups" to data.friendGroups.map { group ->
+                MiniJson.obj(
+                    "id" to group.id,
+                    "name" to group.name,
+                    "icon" to group.icon,
+                    "createdAt" to group.createdAtEpochMs,
+                    "memberIds" to membersByGroup[group.id].orEmpty(),
+                )
+            },
+            "syncIds" to data.syncIds.map {
+                MiniJson.obj(
+                    "kind" to it.kind,
+                    "id" to it.localId,
+                    "syncId" to it.syncId,
+                )
+            },
+            "settings" to MiniJson.obj("defaultCurrency" to data.defaultCurrency),
+        )
+        return MiniJson.stringify(root, indent = 1)
+    }
 
     /**
-     * The backup's data, or null when the text is not a valid backup this version can read. [zone] is
-     * where the days of its transactions are counted.
+     * Reads `ks-expense-backup` v1..v7, or returns null when invalid/unsupported.
      */
     fun read(text: String, zone: ZoneId): BackupData? = try {
-        val root = JSONObject(text)
-        val version = root.getInt("version")
-        if (root.getString("format") != FORMAT || version !in 1..VERSION) {
+        val root = MiniJson.parseObject(text) ?: return null
+        val version = root.requireInt("version")
+        if (root.requireString("format") != FORMAT || version !in 1..VERSION) {
             null
         } else {
-            val data = BackupData(
+            val base = BackupData(
                 categories = root.list("categories") {
                     Category(
-                        id = strictLong("id"),
+                        id = requireLong("id"),
                         builtinKey = stringOrNull("builtinKey"),
                         name = stringOrNull("name"),
-                        icon = getString("icon"),
-                        hidden = getBoolean("hidden"),
-                        sort = getInt("sort"),
+                        icon = requireString("icon"),
+                        hidden = requireBoolean("hidden"),
+                        sort = requireInt("sort"),
+                        kind = if (version >= 7) optStringOrNull("kind") ?: CategoryKind.EXPENSE else CategoryKind.EXPENSE,
+                        colorIndex = if (version >= 7) optInt("colorIndex", 0) else 0,
                     )
                 },
                 transactions = if (version < 5) {
@@ -99,137 +191,136 @@ object BackupJson {
                 } else {
                     root.list("transactions") { TransactionRepository.derived(transaction(), zone) }
                 },
-                budgets = root.listIfThere("budgets") {
+                budgets = root.listIfPresent("budgets") {
                     Budget(
-                        id = strictLong("id"),
-                        categoryId = if (isNull("categoryId")) null else strictLong("categoryId"),
-                        amountMinor = strictLong("amountMinor"),
-                        currency = getString("currency"),
+                        id = requireLong("id"),
+                        categoryId = optLongOrNull("categoryId"),
+                        amountMinor = requireLong("amountMinor"),
+                        currency = requireString("currency"),
                     )
                 },
-                defaultCurrency = root.optJSONObject("settings")?.stringOrNull("defaultCurrency"),
-                rules = root.listIfThere("recurring") {
+                defaultCurrency = root.optObject("settings")?.optStringOrNull("defaultCurrency"),
+                rules = root.listIfPresent("recurring") {
                     RecurringRule(
-                        id = strictLong("id"),
-                        amountMinor = strictLong("amountMinor"),
-                        currency = getString("currency"),
-                        categoryId = strictLong("categoryId"),
-                        note = getString("note"),
-                        cycle = getString("cycle"),
-                        anchorDay = strictInt("anchorDay"),
-                        nextDue = strictLong("nextDue"),
-                        active = getBoolean("active"),
-                        createdAt = strictLong("createdAt"),
-                        accountId = if (has("accountId")) getString("accountId") else DefaultAccount.ID,
+                        id = requireLong("id"),
+                        amountMinor = requireLong("amountMinor"),
+                        currency = requireString("currency"),
+                        categoryId = requireLong("categoryId"),
+                        note = requireString("note"),
+                        cycle = requireString("cycle"),
+                        anchorDay = requireInt("anchorDay"),
+                        nextDue = requireLong("nextDue"),
+                        active = requireBoolean("active"),
+                        createdAt = requireLong("createdAt"),
+                        accountId = optStringOrNull("accountId") ?: DefaultAccount.ID,
                     )
                 },
             )
             val ledger = if (version < 5) {
-                data
+                base
             } else {
-                data.copy(accounts = root.list("accounts") { account() }, cards = root.list("cards") { card() }, emiPlans = root.list("emiPlans") { emiPlan() })
+                base.copy(
+                    accounts = root.list("accounts") { account() },
+                    cards = root.list("cards") { card() },
+                    emiPlans = root.list("emiPlans") { emiPlan() },
+                )
             }
-            val whole = if (version < 6) {
+            val withSync = if (version < 6) {
                 ledger
             } else {
-                ledger.copy(syncIds = root.list("syncIds") { SyncIdEntity(getString("kind"), getString("id"), getString("syncId")) })
+                ledger.copy(syncIds = root.list("syncIds") { SyncIdEntity(requireString("kind"), requireString("id"), requireString("syncId")) })
+            }
+            val whole = if (version < 7) {
+                withSync
+            } else {
+                val groups = mutableListOf<FriendGroupEntity>()
+                val members = mutableListOf<FriendGroupMemberEntity>()
+                root.listIfPresent("friendGroups") {
+                    val id = requireString("id")
+                    groups += FriendGroupEntity(id, requireString("name"), requireString("icon"), requireLong("createdAt"))
+                    requireArray("memberIds").forEach { item ->
+                        val personId = item as? String ?: throw MiniJson.JsonFormatException("memberId must be string")
+                        members += FriendGroupMemberEntity(id, personId)
+                    }
+                }
+                withSync.copy(friendGroups = groups, friendGroupMembers = members)
             }
             whole.takeIf { it.isValid() }
         }
-    } catch (_: JSONException) {
+    } catch (_: MiniJson.JsonFormatException) {
         null
-    } catch (_: IllegalArgumentException) { // an unknown type or status
+    } catch (_: IllegalArgumentException) {
         null
     }
 
-    private fun JSONObject.oldExpense(): Expense {
-        val number = strictLong("id")
+    private fun Map<String, Any?>.oldExpense(): Expense {
+        val number = requireLong("id")
         require(number > 0) { "not an id" }
         return Expense(
             id = TransactionRepository.oldExpenseId(number),
-            amountMinor = strictLong("amountMinor"),
-            currency = getString("currency"),
-            categoryId = strictLong("categoryId"),
-            note = getString("note"),
-            occurredAt = strictLong("occurredAt"),
-            createdAt = strictLong("createdAt"),
+            amountMinor = requireLong("amountMinor"),
+            currency = requireString("currency"),
+            categoryId = requireLong("categoryId"),
+            note = requireString("note"),
+            occurredAt = requireLong("occurredAt"),
+            createdAt = requireLong("createdAt"),
         )
     }
 
-    private fun JSONObject.transaction() = TransactionEntity(
-        id = getString("id"),
-        txType = enumValueOf(getString("type")),
-        amountMinor = strictLong("amountMinor"),
-        currency = getString("currency"),
-        accountId = getString("accountId"),
+    private fun Map<String, Any?>.transaction() = TransactionEntity(
+        id = requireString("id"),
+        txType = enumValueOf(requireString("type")),
+        amountMinor = requireLong("amountMinor"),
+        currency = requireString("currency"),
+        accountId = requireString("accountId"),
         targetAccountId = stringOrNull("targetAccountId"),
-        categoryId = if (isNull("categoryId")) null else strictLong("categoryId"),
+        categoryId = optLongOrNull("categoryId"),
         emiPlanId = stringOrNull("emiPlanId"),
         countsTowardSpend = false,
-        occurredAtMs = strictLong("occurredAt"),
+        occurredAtMs = requireLong("occurredAt"),
         epochDay = 0,
         yearMonth = "",
         financialYear = "",
         note = stringOrNull("note"),
-        createdAtEpochMs = strictLong("createdAt"),
-        refundStatementDay = if (isNull("refundStatementDay")) null else strictLong("refundStatementDay"),
+        createdAtEpochMs = requireLong("createdAt"),
+        refundStatementDay = optLongOrNull("refundStatementDay"),
+        splitGroupId = optStringOrNull("splitGroupId"),
+        dueEpochDay = optLongOrNull("dueEpochDay"),
     )
 
-    private fun JSONObject.account() = AccountEntity(
-        id = getString("id"),
-        name = getString("name"),
-        type = enumValueOf(getString("type")),
-        currency = getString("currency"),
-        openingBalanceMinor = strictLong("openingBalanceMinor"),
+    private fun Map<String, Any?>.account() = AccountEntity(
+        id = requireString("id"),
+        name = requireString("name"),
+        type = enumValueOf(requireString("type")),
+        currency = requireString("currency"),
+        openingBalanceMinor = requireLong("openingBalanceMinor"),
         contactNote = stringOrNull("contactNote"),
-        isArchived = getBoolean("archived"),
-        createdAtEpochMs = strictLong("createdAt"),
+        isArchived = requireBoolean("archived"),
+        createdAtEpochMs = requireLong("createdAt"),
+        phone = optStringOrNull("phone"),
+        repaymentBankId = optStringOrNull("repaymentBankId"),
     )
 
-    private fun JSONObject.card() = CreditCardMetaEntity(
-        accountId = getString("accountId"),
-        creditLimitMinor = strictLong("creditLimitMinor"),
-        statementDay = strictInt("statementDay"),
-        dueDay = strictInt("dueDay"),
+    private fun Map<String, Any?>.card() = CreditCardMetaEntity(
+        accountId = requireString("accountId"),
+        creditLimitMinor = requireLong("creditLimitMinor"),
+        statementDay = requireInt("statementDay"),
+        dueDay = requireInt("dueDay"),
     )
 
-    private fun JSONObject.emiPlan() = EmiPlanEntity(
-        id = getString("id"),
-        title = getString("title"),
-        sourceAccountId = getString("sourceAccountId"),
-        currency = getString("currency"),
-        principalMinor = strictLong("principalMinor"),
-        annualInterestBps = strictInt("annualInterestBps"),
-        emiAmountMinor = strictLong("emiAmountMinor"),
-        totalMonths = strictInt("totalMonths"),
-        paidMonths = strictInt("paidMonths"),
-        debitDay = strictInt("debitDay"),
-        nextDueEpochDay = strictLong("nextDue"),
-        autoLogOnDue = getBoolean("autoLog"),
-        status = enumValueOf(getString("status")),
+    private fun Map<String, Any?>.emiPlan() = EmiPlanEntity(
+        id = requireString("id"),
+        title = requireString("title"),
+        sourceAccountId = requireString("sourceAccountId"),
+        currency = requireString("currency"),
+        principalMinor = requireLong("principalMinor"),
+        annualInterestBps = requireInt("annualInterestBps"),
+        emiAmountMinor = requireLong("emiAmountMinor"),
+        totalMonths = requireInt("totalMonths"),
+        paidMonths = requireInt("paidMonths"),
+        debitDay = requireInt("debitDay"),
+        nextDueEpochDay = requireLong("nextDue"),
+        autoLogOnDue = optBoolean("autoLog", false),
+        status = enumValueOf(requireString("status")),
     )
-
-    private fun <T> List<T>.toJson(fields: JSONObject.(T) -> Unit) =
-        JSONArray().also { array -> forEach { item -> array.put(JSONObject().apply { fields(item) }) } }
-
-    private fun JSONObject.putOrNull(key: String, value: Any?): JSONObject = put(key, value ?: JSONObject.NULL)
-
-    private fun <T> JSONObject.list(key: String, read: JSONObject.() -> T): List<T> =
-        getJSONArray(key).let { array -> (0 until array.length()).map { array.getJSONObject(it).read() } }
-
-    /** For what older files do not have. */
-    private fun <T> JSONObject.listIfThere(key: String, read: JSONObject.() -> T): List<T> =
-        if (has(key)) list(key, read) else emptyList()
-
-    /** A whole number only: org.json's getLong would turn 1.5 into 1. */
-    private fun JSONObject.strictLong(key: String): Long = when (val value = get(key)) {
-        is Int -> value.toLong()
-        is Long -> value
-        else -> throw JSONException("$key is not a whole number")
-    }
-
-    private fun JSONObject.strictInt(key: String): Int =
-        strictLong(key).let { if (it in Int.MIN_VALUE..Int.MAX_VALUE) it.toInt() else throw JSONException("$key is too large") }
-
-    private fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
 }

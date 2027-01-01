@@ -3,18 +3,25 @@ package com.ks.expense.backup
 import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Budget
 import com.ks.expense.data.Category
+import com.ks.expense.data.CategoryKind
 import com.ks.expense.data.CreditCardMetaEntity
 import com.ks.expense.data.DefaultAccount
+import com.ks.expense.data.DefaultCategories
 import com.ks.expense.data.EmiPlanEntity
+import com.ks.expense.data.FriendGroupEntity
+import com.ks.expense.data.FriendGroupMemberEntity
 import com.ks.expense.data.RecurringRule
 import com.ks.expense.data.SyncIdEntity
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.ledger.AccountType
+import com.ks.expense.ledger.BalanceKey
+import com.ks.expense.ledger.CreditCard
 import com.ks.expense.ledger.Ledger
 import com.ks.expense.ledger.TxType
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.transactions.Currencies
 import com.ks.expense.transactions.Money
+import java.time.LocalDate
 
 /** Everything a backup file holds. */
 data class BackupData(
@@ -29,15 +36,26 @@ data class BackupData(
     val emiPlans: List<EmiPlanEntity> = emptyList(),
     /** Empty in files from before version 6: their records get new ids. */
     val syncIds: List<SyncIdEntity> = emptyList(),
+    /** Empty in files from before BackupJson version 7. */
+    val friendGroups: List<FriendGroupEntity> = emptyList(),
+    val friendGroupMembers: List<FriendGroupMemberEntity> = emptyList(),
 ) {
-    /** True when the data can be put into the database as it is. */
+    /** True when the data is schema-valid AND passes [Ledger.checkReconciled] with 0-paise drift. */
     fun isValid(): Boolean {
         val categoryIds = categories.map { it.id }
         val accountTypes = accounts.associate { it.id to it.type }
-        return categoryIds.areIds() &&
-            categories.none { it.icon.isBlank() || (it.builtinKey.isNullOrBlank() && it.name.isNullOrBlank()) } &&
+        val groupIds = friendGroups.map { it.id }
+        val structureValid = categoryIds.areIds() &&
+            categories.none {
+                it.icon.isBlank() || (it.builtinKey.isNullOrBlank() && it.name.isNullOrBlank()) ||
+                    it.kind !in CategoryKind.ALL || it.colorIndex !in 0 until DefaultCategories.COLOR_COUNT
+            } &&
             accounts.map { it.id }.areNames() && DefaultAccount.ID in accountTypes &&
-            accounts.all { it.name.isNotBlank() && it.openingBalanceMinor in -Money.MAX_MINOR..Money.MAX_MINOR && CURRENCY.matches(it.currency) } &&
+            accounts.all {
+                it.name.isNotBlank() && it.openingBalanceMinor in -Money.MAX_MINOR..Money.MAX_MINOR && CURRENCY.matches(it.currency) &&
+                    (it.contactNote == null || it.contactNote.length <= AccountEntity.MAX_CONTACT_NOTE) &&
+                    (it.repaymentBankId == null || (it.type == AccountType.CREDIT_CARD && accountTypes[it.repaymentBankId] in MONEY_TYPES))
+            } &&
             transactions.map { it.id }.areNames() && transactions.all { valid(it, accountTypes, categoryIds.toSet()) } &&
             cards.map { it.accountId }.areNames() && cards.all { valid(it, accountTypes) } &&
             accounts.count { it.type == AccountType.CREDIT_CARD } == cards.size &&
@@ -47,9 +65,34 @@ data class BackupData(
             rules.map { it.id }.areIds() && rules.all {
                 it.categoryId in categoryIds && accountTypes[it.accountId] in TxType.EXPENSE.accounts && valid(it.amountMinor, it.currency) && Cycle.parse(it.cycle) != null && it.anchorDay in 1..31
             } &&
+            groupIds.areNames() && friendGroups.all { it.name.isNotBlank() } &&
+            friendGroupMembers.all { it.groupId in groupIds.toSet() && accountTypes[it.personAccountId] == AccountType.PERSON_IOU } &&
+            friendGroupMembers.map { it.groupId to it.personAccountId }.let { it.toSet().size == it.size } &&
             (defaultCurrency == null || Currencies.isValid(defaultCurrency)) &&
             syncIds.all { it.kind.isNotBlank() && it.localId.isNotBlank() && it.syncId.isNotBlank() } &&
             syncIds.map { it.syncId }.toSet().size == syncIds.size && syncIds.map { it.kind to it.localId }.toSet().size == syncIds.size
+        if (!structureValid) return false
+        return isReconciled()
+    }
+
+    private fun isReconciled(): Boolean = try {
+        val openings = accounts.associate { BalanceKey(it.id, it.currency) to it.openingBalanceMinor }
+        val metaByAccount = cards.associateBy { it.accountId }
+        val creditCards = accounts.filter { it.type == AccountType.CREDIT_CARD }.mapNotNull { acc ->
+            val meta = metaByAccount[acc.id] ?: return@mapNotNull null
+            CreditCard(
+                accountId = acc.id,
+                currency = acc.currency,
+                creditLimitMinor = meta.creditLimitMinor,
+                statementDay = meta.statementDay,
+                dueDay = meta.dueDay,
+                openingOwedMinor = Math.negateExact(acc.openingBalanceMinor),
+            )
+        }
+        val refDay = LocalDate.ofEpochDay(maxOf(0L, transactions.maxOfOrNull { it.epochDay } ?: 0L))
+        Ledger.checkReconciled(openings, creditCards, transactions, refDay).isReconciled
+    } catch (_: ArithmeticException) {
+        false
     }
 
     private fun valid(entry: TransactionEntity, accounts: Map<String, AccountType>, categories: Set<Long>): Boolean {
@@ -58,7 +101,7 @@ data class BackupData(
         return Ledger.allowed(entry.txType, account, target) && entry.accountId != entry.targetAccountId &&
             entry.countsTowardSpend == entry.txType.countsTowardSpend && valid(entry.amountMinor, entry.currency) &&
             (entry.refundStatementDay == null || entry.txType == TxType.CARD_REFUND) &&
-            if (entry.categoryId == null) entry.txType != TxType.EXPENSE else entry.categoryId in categories
+            if (entry.categoryId == null) (entry.txType != TxType.EXPENSE && entry.txType != TxType.EXPENSE_BY_PERSON) else entry.categoryId in categories
     }
 
     private fun valid(card: CreditCardMetaEntity, accounts: Map<String, AccountType>) =
@@ -78,6 +121,7 @@ data class BackupData(
 
     private companion object {
         val CURRENCY = Regex("[A-Z]{3}")
+        val MONEY_TYPES = setOf(AccountType.BANK_UPI, AccountType.CASH)
 
         /** Statement, due and instalment days; a shorter month has its last day instead. */
         val DAYS = 1..31

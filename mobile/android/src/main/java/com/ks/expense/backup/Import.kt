@@ -6,6 +6,8 @@ import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Category
 import com.ks.expense.data.CreditCardMetaEntity
 import com.ks.expense.data.DefaultAccount
+import com.ks.expense.data.FriendGroupEntity
+import com.ks.expense.data.FriendGroupMemberEntity
 import com.ks.expense.data.SyncIdEntity
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.data.TransactionRepository
@@ -17,7 +19,6 @@ import com.ks.expense.transactions.Money
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.util.UUID
 
 /** What an import adds. [duplicates] entries of the file are here already; [unreadable] rows of a CSV were left out. */
 data class ImportPlan(
@@ -26,6 +27,8 @@ data class ImportPlan(
     val cards: List<CreditCardMetaEntity> = emptyList(),
     val transactions: List<TransactionEntity> = emptyList(),
     val syncIds: List<SyncIdEntity> = emptyList(),
+    val friendGroups: List<FriendGroupEntity> = emptyList(),
+    val friendGroupMembers: List<FriendGroupMemberEntity> = emptyList(),
     val duplicates: Int = 0,
     val unreadable: Int = 0,
 )
@@ -123,20 +126,32 @@ object Import {
                 .mapNotNull { (from, to) -> fileAccountSync[from]?.let { SyncIdEntity(ACCOUNTS, to, it) } } +
             categoryOf.entries.filter { it.value in categories.map { c -> c.id } }
                 .mapNotNull { (from, to) -> fileCategorySync[from.toString()]?.let { SyncIdEntity(CATEGORY, to.toString(), it) } }
-        return ImportPlan(categories, accounts, cards, split.new, ids, split.duplicates.size, unreadable)
+        val existingGroupIds = current.friendGroups.map { it.id }.toSet()
+        val newGroups = file.friendGroups.filter { it.id !in existingGroupIds }
+        val knownPersonIds = (current.accounts.map { it.id } + accounts.map { it.id }).toSet()
+        val newMembers = file.friendGroupMembers
+            .filter { it.groupId in newGroups.map { g -> g.id }.toSet() }
+            .mapNotNull { m -> accountOf[m.personAccountId]?.takeIf { it in knownPersonIds }?.let { m.copy(personAccountId = it) } }
+            .distinct()
+        return ImportPlan(categories, accounts, cards, split.new, ids, newGroups, newMembers, split.duplicates.size, unreadable)
     }
 
-    fun isCsv(text: String): Boolean = text.removePrefix("\uFEFF").startsWith(Csv.HEADER)
+    fun isCsv(text: String): Boolean {
+        val clean = text.removePrefix("\uFEFF")
+        return clean.startsWith(Csv.HEADER) || clean.startsWith(Csv.LEGACY_HEADER)
+    }
 
     /**
-     * A CSV of this app's export as the data of a file, against [current] for the names in it. Null when it
-     * is not one. A row that does not fit is counted and left out. The file holds dates only, so an entry
-     * is put at noon.
+     * Reads either the v2.5 10-column CSV or legacy 8-column CSV of this app against [current].
+     * Null when it is not one. A row that does not fit is counted and left out.
      */
     fun readCsv(text: String, current: BackupData, names: CsvNames, zone: ZoneId, now: Long): Pair<BackupData, Int>? {
         if (!isCsv(text)) return null
-        val rows = CsvReader.read(text)?.drop(1) ?: return null
-        val columns = Csv.HEADER.split(',').size
+        val allRows = CsvReader.read(text) ?: return null
+        val header = allRows.firstOrNull()?.joinToString(",").orEmpty()
+        val hasExtendedCols = header == Csv.HEADER
+        val rows = allRows.drop(1)
+        val columns = if (hasExtendedCols) Csv.HEADER.split(',').size else Csv.LEGACY_HEADER.split(',').size
         val categories = current.categories.toMutableList()
         val accounts = current.accounts.toMutableList()
         val transactions = mutableListOf<TransactionEntity>()
@@ -155,16 +170,16 @@ object Import {
                 val type = names.types(CsvReader.unguard(it[5]).trim()) ?: return@let null
                 val accountName = CsvReader.unguard(it[6]).trim().ifEmpty { return@let null }
                 val targetName = CsvReader.unguard(it[7]).trim()
+                val splitGroupId = if (hasExtendedCols) CsvReader.unguard(it[8]).trim().takeIf { s -> s.isNotEmpty() } else null
+                val contactNote = if (hasExtendedCols) AccountEntity.sanitizeContactNote(CsvReader.unguard(it[9])) else null
 
-                // A name that is not here makes a bank account, where the entry's kind allows one; a
-                // credit card needs days that a CSV does not hold, so its entries need the card first.
                 val account = findAccount(accountName)
-                    ?: AccountEntity(TransactionRepository.newId(), accountName, AccountType.BANK_UPI, currency, createdAtEpochMs = now)
+                    ?: AccountEntity(TransactionRepository.newId(), accountName, AccountType.BANK_UPI, currency, contactNote = if (targetName.isEmpty()) contactNote else null, createdAtEpochMs = now)
                 val target = if (targetName.isEmpty()) {
                     null
                 } else {
                     findAccount(targetName)
-                        ?: AccountEntity(TransactionRepository.newId(), targetName, AccountType.BANK_UPI, currency, createdAtEpochMs = now)
+                        ?: AccountEntity(TransactionRepository.newId(), targetName, AccountType.BANK_UPI, currency, contactNote = contactNote, createdAtEpochMs = now)
                 }
                 if (!Ledger.allowed(type, account.type, target?.type) || account.id == target?.id) return@let null
                 val category = if (categoryName.isEmpty()) {
@@ -175,7 +190,7 @@ object Import {
                         builtinKey = null, name = categoryName, icon = "📦", sort = categories.size,
                     )
                 }
-                if (type == TxType.EXPENSE && category == null) return@let null
+                if ((type == TxType.EXPENSE || type == TxType.EXPENSE_BY_PERSON) && category == null) return@let null
                 if (category != null && category !in categories) categories += category
                 if (account !in accounts) accounts += account
                 if (target != null && target !in accounts) accounts += target
@@ -186,6 +201,7 @@ object Import {
                         accountId = account.id, targetAccountId = target?.id, categoryId = category?.id,
                         countsTowardSpend = false, occurredAtMs = date.atTime(LocalTime.NOON).atZone(zone).toInstant().toEpochMilli(),
                         epochDay = 0, yearMonth = "", financialYear = "", note = note, createdAtEpochMs = now,
+                        splitGroupId = splitGroupId,
                     ),
                     zone,
                 )

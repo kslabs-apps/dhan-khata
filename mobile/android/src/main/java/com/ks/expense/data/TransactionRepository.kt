@@ -30,14 +30,72 @@ class TransactionRepository(private val dao: ExpenseDao, private val zone: () ->
 
     /** Saves a transaction of any type, new or changed, and [rule] with it. Throws when its accounts or amount do not fit its type. */
     suspend fun save(entry: TransactionEntity, rule: RecurringRule? = null) {
+        val checked = validate(entry)
+        dao.saveTransaction(withFittingAnswer(derived(checked, zone())), rule)
+    }
+
+    /** Atomically saves all rows of a split bill sharing one `splitGroupId`. */
+    suspend fun saveSplit(splitGroupId: String, entries: List<TransactionEntity>) {
+        require(splitGroupId.isNotBlank()) { "split group id required" }
+        require(entries.isNotEmpty()) { "split needs at least one row" }
+        val zone = zone()
+        val prepared = entries.map { entry ->
+            require(entry.splitGroupId == splitGroupId) { "split row has mismatched splitGroupId" }
+            withFittingAnswer(derived(validate(entry), zone))
+        }
+        dao.saveSplitGroup(splitGroupId, prepared)
+    }
+
+    /**
+     * Atomically converts a card or bank `EXPENSE` into an [EmiPlanEntity], removing the lump-sum row
+     * so principal and future instalments are never double-counted. Returns the saved plan.
+     */
+    suspend fun convertExpenseToEmi(
+        expenseId: String,
+        title: String,
+        emiAmountMinor: Long,
+        totalMonths: Int,
+        debitDay: Int,
+        firstDue: LocalDate,
+        paidMonths: Int = 0,
+        principalMinor: Long = 0L,
+        planId: String = newId(),
+    ): EmiPlanEntity {
+        val original = requireNotNull(dao.transaction(expenseId)) { "expense not found" }
+        require(title.isNotBlank()) { "EMI title required" }
+        require(Ledger.validAmount(emiAmountMinor)) { "not an EMI amount" }
+        require(totalMonths > 0 && paidMonths in 0..totalMonths) { "invalid EMI tenure" }
+        require(debitDay in 1..31) { "invalid debit day" }
+        val plan = EmiPlanEntity(
+            id = planId,
+            title = title.trim(),
+            sourceAccountId = original.accountId,
+            currency = original.currency,
+            principalMinor = if (principalMinor > 0L) principalMinor else original.amountMinor,
+            annualInterestBps = 0,
+            emiAmountMinor = emiAmountMinor,
+            totalMonths = totalMonths,
+            paidMonths = paidMonths,
+            debitDay = debitDay,
+            nextDueEpochDay = firstDue.toEpochDay(),
+            autoLogOnDue = false,
+            status = if (paidMonths == totalMonths) EmiStatus.COMPLETED else EmiStatus.ACTIVE,
+        )
+        dao.convertExpenseToEmiTx(expenseId, plan)
+        return plan
+    }
+
+    private suspend fun validate(entry: TransactionEntity): TransactionEntity {
         val account = requireNotNull(dao.account(entry.accountId)) { "no such account" }
         val target = entry.targetAccountId?.let { requireNotNull(dao.account(it)) { "no such target account" } }
         require(Ledger.allowed(entry.txType, account.type, target?.type) && entry.accountId != entry.targetAccountId) {
             "${entry.txType} does not fit these accounts"
         }
         require(Ledger.validAmount(entry.amountMinor)) { "not an amount" }
-        require(entry.categoryId != null || entry.txType != TxType.EXPENSE) { "an expense has a category" }
-        dao.saveTransaction(withFittingAnswer(derived(entry, zone())), rule)
+        require(entry.categoryId != null || (entry.txType != TxType.EXPENSE && entry.txType != TxType.EXPENSE_BY_PERSON)) {
+            "an expense has a category"
+        }
+        return entry
     }
 
     /** [entry] without an answer about its bill that does not fit its kind, date, currency and card. */

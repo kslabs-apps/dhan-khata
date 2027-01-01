@@ -25,10 +25,12 @@ import java.io.IOException
         CreditCardMetaEntity::class,
         EmiPlanEntity::class,
         TransactionEntity::class,
+        FriendGroupEntity::class,
+        FriendGroupMemberEntity::class,
         SyncIdEntity::class,
         SyncOpEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class ExpenseDatabase : RoomDatabase() {
@@ -69,8 +71,11 @@ abstract class ExpenseDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) = SyncSchema.MIGRATION_4_TO_5.forEach(db::execSQL)
         }
 
+        /** Version 6 (Dhan Khata v2.5): contact phone, card repayment bank link, category kind/color, splits, friend groups. */
+        val MIGRATION_5_6 = Migration5To6()
+
         /** Migrations from each older version, in order. */
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
         /** A database in memory, for tests. */
         fun inMemory(context: Context): ExpenseDatabase =
@@ -116,10 +121,18 @@ object StartingData : RoomDatabase.Callback() {
     override fun onCreate(db: SupportSQLiteDatabase) {
         // Before the first row, so that it gets its sync id.
         SyncSchema.TRIGGERS.forEach(db::execSQL)
+        db.execSQL(Migration5To6.FRIEND_GROUP_TRIGGER)
         DefaultCategories.list.forEachIndexed { index, (key, icon) ->
             db.execSQL(
-                "INSERT INTO category (builtin_key, name, icon, hidden, sort) VALUES (?, NULL, ?, 0, ?)",
-                arrayOf<Any>(key, icon, index),
+                "INSERT INTO category (builtin_key, name, icon, hidden, sort, kind, color_index) VALUES (?, NULL, ?, 0, ?, ?, ?)",
+                arrayOf<Any>(key, icon, index, CategoryKind.EXPENSE, index),
+            )
+        }
+        val offset = DefaultCategories.list.size
+        DefaultCategories.incomeList.forEachIndexed { index, seed ->
+            db.execSQL(
+                "INSERT INTO category (builtin_key, name, icon, hidden, sort, kind, color_index) VALUES (?, ?, ?, 0, ?, ?, ?)",
+                arrayOf<Any>(seed.key, seed.defaultName, seed.icon, offset + index, seed.kind, seed.colorIndex),
             )
         }
         DefaultAccount.insert(db)
