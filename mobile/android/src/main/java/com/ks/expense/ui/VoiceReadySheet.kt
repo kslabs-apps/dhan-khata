@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -75,6 +76,7 @@ fun VoiceReadySheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var transcript by rememberSaveable { mutableStateOf("") }
     var voiceLang by rememberSaveable { mutableStateOf("en-IN") }
@@ -108,8 +110,8 @@ fun VoiceReadySheet(
     }
 
     fun startOnDeviceListening() {
-        if (!onDeviceAvailable) {
-            statusMessage = context.getString(R.string.voice_unavailable_hint)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            statusMessage = resources.getString(R.string.voice_unavailable_hint)
             return
         }
         statusMessage = null
@@ -129,7 +131,7 @@ fun VoiceReadySheet(
                 }
                 override fun onError(error: Int) {
                     listening = false
-                    statusMessage = context.getString(R.string.voice_error_retry)
+                    statusMessage = resources.getString(R.string.voice_error_retry)
                 }
                 override fun onResults(results: Bundle?) {
                     listening = false
@@ -152,7 +154,7 @@ fun VoiceReadySheet(
             listening = true
         }.onFailure {
             listening = false
-            statusMessage = context.getString(R.string.voice_unavailable_hint)
+            statusMessage = resources.getString(R.string.voice_unavailable_hint)
         }
     }
 
