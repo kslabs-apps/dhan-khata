@@ -1,25 +1,18 @@
 package com.ks.expense.settings
 
-import com.ks.expense.ledger.TxType
-import java.util.Locale
-import android.content.res.Configuration
-import android.content.Context
-import com.ks.expense.backup.ImportPlan
-import com.ks.expense.backup.Import
-import com.ks.expense.backup.CsvNames
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,14 +21,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -55,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -66,50 +55,63 @@ import androidx.core.net.toUri
 import androidx.core.os.LocaleListCompat
 import com.ks.expense.BuildConfig
 import com.ks.expense.R
+import com.ks.expense.backup.AutoBackupKeyStore
 import com.ks.expense.backup.BackupBusyDialog
 import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupPasswordDialog
 import com.ks.expense.backup.BackupRead
+import com.ks.expense.backup.CsvColumnMapperDialog
+import com.ks.expense.backup.CsvImport
+import com.ks.expense.backup.CsvImportPreview
+import com.ks.expense.backup.CsvNames
+import com.ks.expense.backup.Import
+import com.ks.expense.backup.JsonExportWarningDialog
 import com.ks.expense.backup.NewBackupPasswordDialog
+import com.ks.expense.backup.PortableJsonSource
+import com.ks.expense.backup.RestoreMode
+import com.ks.expense.backup.RestoreModeDialog
 import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Category
+import com.ks.expense.data.CategoryKind
 import com.ks.expense.data.DefaultCategories
 import com.ks.expense.data.ExpenseStore
 import com.ks.expense.data.TransactionRepository
+import com.ks.expense.ledger.TxType
 import com.ks.expense.lock.AppLock
 import com.ks.expense.lock.LockPage
 import com.ks.expense.lock.LockSettings
 import com.ks.expense.lock.LockSettingsPage
-import com.ks.expense.transactions.Currencies
-import com.ks.expense.ui.CurrencyPicker
-import com.ks.expense.ui.appLocale
 import com.ks.expense.recurring.RecurringDialog
 import com.ks.expense.recurring.ruleSummary
-import com.ks.expense.ui.accountLabel
-import com.ks.expense.ui.categoryLabel
-import com.ks.expense.ui.label
 import com.ks.expense.reminders.ReminderSettings
 import com.ks.expense.reminders.rememberReminderSwitch
-import com.ks.expense.transactions.limited
-import com.ks.expense.ui.SaveFailed
+import com.ks.expense.transactions.Currencies
+import com.ks.expense.ui.CategoryEditorDialog
+import com.ks.expense.ui.CurrencyPicker
+import com.ks.expense.ui.accountLabel
+import com.ks.expense.ui.appLocale
+import com.ks.expense.ui.categoryLabel
+import com.ks.expense.ui.label
 import com.ks.expense.ui.money
-import com.ks.expense.ui.rememberSaving
 import com.ks.utility.applock.wipe
 import com.ks.utility.appupdate.ui.OfflineUpdatesSection
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 
-/** No type is registered for `.ksbackup`; with this one the file keeps the name it is given. */
 private const val BACKUP_TYPE = "application/octet-stream"
-
-/** Where a new version is: this app's place on the KS Labs page. */
 internal const val STORE_PAGE = "https://kslabs-apps.github.io/#dhan-khata"
 
 /**
- * Settings: language, appearance, reminders, currency, categories, your data (export, back up, restore) and
- * app updates. [notificationsAllowed]: as the phone's settings were when the app came to the front.
+ * Settings (Spec 94 §7.2):
+ * - Language, Appearance, Reminders, Currency, Categories (kind + 12-hue swatch + 32 icons), Recurring, App Lock
+ * - 4-Pillar SAF Data Portability (`zero INTERNET`):
+ *   1. Encrypted `.ksbackup` Backup & Restore (`Merge` vs `Replace All` w/ safety snapshot)
+ *   2. Auto Daily SAF Folder Rolling Backup (`OpenDocumentTree` + 7-day rolling)
+ *   3. Open Portable JSON Export (w/ unencrypted warning) & Import (native + *Kumar Sumit Expense Tracker*)
+ *   4. Spreadsheet CSV Export & 1-Screen Column-Mapper CSV Import (*Easy Hisab*, *Gist Money*, Bank)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,7 +119,6 @@ fun SettingsScreen(
     store: ExpenseStore,
     lock: AppLock,
     notificationsAllowed: Boolean,
-    /** All accounts, closed ones too, and those that running EMIs are paid from: for the recurring expenses. */
     accounts: List<AccountEntity>,
     emiAccounts: Set<String>,
     onBack: () -> Unit,
@@ -129,11 +130,22 @@ fun SettingsScreen(
     val categories by remember { store.dao.categories() }.collectAsState(initial = emptyList())
     var editing by remember { mutableStateOf<Category?>(null) }
     var addingCategory by rememberSaveable { mutableStateOf(false) }
-    var pendingRestore by remember { mutableStateOf<BackupData?>(null) }
+
+    // Pending restore/import payload awaiting safe `Merge` vs `Replace All` confirmation.
+    var pendingRestore by remember { mutableStateOf<Pair<BackupData, RestoreMode>?>(null) }
+    var csvMapperState by remember { mutableStateOf<Pair<ByteArray, CsvImportPreview>?>(null) }
+    var showJsonWarning by rememberSaveable { mutableStateOf(false) }
+
     val defaultCurrency by store.settings.defaultCurrency.collectAsState()
     var pickingCurrency by rememberSaveable { mutableStateOf(false) }
     val rules by remember { store.dao.recurringRules() }.collectAsState(initial = emptyList())
     var editingRule by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    // Pillar 2: Auto Daily SAF Folder Rolling Backup state.
+    var autoBackupUri by remember { mutableStateOf(store.settings.autoBackupFolderUri) }
+    var lastAutoBackupDay by remember { mutableStateOf(store.settings.lastAutoBackupDay) }
+    var choosingAutoPassword by remember { mutableStateOf(false) }
+    val pendingAutoTreeUri = remember { mutableStateOf<Uri?>(null) }
 
     val list = rememberLazyListState()
     var lockPage by remember { mutableStateOf<LockPage?>(null) }
@@ -159,12 +171,12 @@ fun SettingsScreen(
         }
     }
 
-    /** A write outside a form; says so when it did not work. */
     fun change(write: suspend () -> Unit) {
         scope.launch { if (!store.write(write)) snackbar.showSnackbar(resources.getString(R.string.save_failed)) }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+    // Pillar 4: CSV Export
+    val exportCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         report {
             val count = store.exportCsv(
@@ -177,15 +189,24 @@ fun SettingsScreen(
             resources.getQuantityString(R.plurals.data_exported, count, count)
         }
     }
+
+    // Pillar 3: Portable JSON Export
+    val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        report {
+            val count = store.exportJson(uri)
+            resources.getQuantityString(R.plurals.data_exported, count, count)
+        }
+    }
+
+    // Pillar 1: Encrypted .ksbackup Backup
     var choosingPassword by remember { mutableStateOf(false) }
-    // Import reads files as Restore does, then adds what is new instead of replacing.
     var importing by rememberSaveable { mutableStateOf(false) }
-    var pendingImport by remember { mutableStateOf<Pair<BackupData, ImportPlan>?>(null) }
-    // Kept only until the file picker comes back; never saved state.
     val newPassword = remember { mutableStateOf<CharArray?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var lockedFile by remember { mutableStateOf<ByteArray?>(null) }
     var wrongPassword by remember { mutableStateOf(false) }
+
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_TYPE)) { uri ->
         val password = newPassword.value
         newPassword.value = null
@@ -194,7 +215,6 @@ fun SettingsScreen(
             return@rememberLauncherForActivityResult
         }
         report {
-            // Without a password Android ended the app behind the file picker.
             if (password == null) return@report resources.getString(R.string.data_backup_failed)
             busy = resources.getString(R.string.backup_working)
             try {
@@ -207,7 +227,17 @@ fun SettingsScreen(
             }
         }
     }
-    fun open(file: ByteArray, password: CharArray?) {
+
+    // Pillar 2: Auto Daily SAF Folder Picker (OpenDocumentTree)
+    val autoFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
+        pendingAutoTreeUri.value = uri
+        choosingAutoPassword = true
+    }
+
+    fun openEncryptedOrJson(file: ByteArray, password: CharArray?) {
         scope.launch {
             busy = resources.getString(R.string.backup_checking)
             val read = try {
@@ -218,34 +248,63 @@ fun SettingsScreen(
             lockedFile = file.takeIf { read == BackupRead.Locked || read == BackupRead.WrongPassword }
             wrongPassword = read == BackupRead.WrongPassword
             when (read) {
-                is BackupRead.Ready ->
-                    if (importing) pendingImport = read.data to store.previewImport(read.data) else pendingRestore = read.data
+                is BackupRead.Ready -> {
+                    val defaultMode = if (importing) RestoreMode.MERGE_SKIP_DUPLICATES else RestoreMode.REPLACE_ALL
+                    pendingRestore = read.data to defaultMode
+                }
                 BackupRead.Newer -> snackbar.showSnackbar(resources.getString(R.string.backup_newer))
                 BackupRead.Damaged -> snackbar.showSnackbar(resources.getString(R.string.data_bad_backup))
                 BackupRead.Locked, BackupRead.WrongPassword -> Unit
             }
         }
     }
+
+    // Pillar 1: Restore (.ksbackup or native JSON)
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             val file = store.readFile(uri)
-            if (file == null) snackbar.showSnackbar(resources.getString(R.string.data_bad_backup)) else open(file, null)
+            if (file == null) snackbar.showSnackbar(resources.getString(R.string.data_bad_backup))
+            else openEncryptedOrJson(file, null)
         }
     }
 
+    // Pillar 3 & 4: Import (.json auto-detecting Kumar Sumit Tracker, .csv w/ column mapper, or .ksbackup)
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             val file = store.readFile(uri)
             if (file == null) {
                 snackbar.showSnackbar(resources.getString(R.string.data_bad_import))
-            } else if (Import.isCsv(file.toString(Charsets.UTF_8))) {
-                val csv = store.readCsv(file, context.csvNames())
-                if (csv == null) snackbar.showSnackbar(resources.getString(R.string.data_bad_import))
-                else pendingImport = csv.first to store.previewImport(csv.first, csv.second)
-            } else {
-                open(file, null)
+                return@launch
+            }
+            val text = file.toString(Charsets.UTF_8)
+            when {
+                com.ks.expense.backup.KsBackup.isKsBackup(file) -> openEncryptedOrJson(file, null)
+                Import.isCsv(text) -> {
+                    val csv = store.readCsv(file, context.csvNames())
+                    if (csv != null) {
+                        pendingRestore = csv.first to RestoreMode.MERGE_SKIP_DUPLICATES
+                    } else {
+                        val preview = CsvImport.preview(text)
+                        if (preview != null) csvMapperState = file to preview
+                        else snackbar.showSnackbar(resources.getString(R.string.data_bad_import))
+                    }
+                }
+                else -> {
+                    val portable = store.readPortableJson(file)
+                    if (portable != null) {
+                        val label = if (portable.source == PortableJsonSource.KUMAR_SUMIT_TRACKER) {
+                            resources.getString(R.string.data_detected_tracker)
+                        } else null
+                        if (label != null) snackbar.showSnackbar(label)
+                        pendingRestore = portable.data to RestoreMode.MERGE_SKIP_DUPLICATES
+                    } else {
+                        val preview = CsvImport.preview(text)
+                        if (preview != null && preview.headers.size >= 2) csvMapperState = file to preview
+                        else snackbar.showSnackbar(resources.getString(R.string.data_bad_import))
+                    }
+                }
             }
         }
     }
@@ -263,7 +322,11 @@ fun SettingsScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = list,
+            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
+        ) {
             item { Section(stringResource(R.string.common_language)) }
             item { LanguageChoice() }
 
@@ -298,6 +361,18 @@ fun SettingsScreen(
                     modifier = Modifier.clickable { editing = category },
                     leadingContent = { Text(category.icon, style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) },
                     headlineContent = { Text(label) },
+                    supportingContent = {
+                        Text(
+                            stringResource(
+                                when (category.kind) {
+                                    CategoryKind.INCOME -> R.string.category_kind_income
+                                    CategoryKind.BOTH -> R.string.category_kind_both
+                                    else -> R.string.category_kind_expense
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    },
                     trailingContent = {
                         Switch(
                             checked = !category.hidden,
@@ -337,40 +412,109 @@ fun SettingsScreen(
             item { Section(stringResource(R.string.lock_section)) }
             item { LockSettings(lock, onOpen = { lockPage = it }) }
 
+            // 4-Pillar Data Portability Section (Spec 94 §7.2)
             item { Section(stringResource(R.string.data_title)) }
-            item {
-                DataAction(stringResource(R.string.data_export), stringResource(R.string.data_export_hint)) {
-                    lock.expectPicker()
-                    exportLauncher.launch("ks-expenses-${LocalDate.now()}.csv")
-                }
-            }
+            // Pillar 1: Encrypted .ksbackup Backup & Restore
             item {
                 DataAction(stringResource(R.string.data_backup), stringResource(R.string.data_backup_hint)) {
                     choosingPassword = true
                 }
             }
             item {
-                DataAction(stringResource(R.string.data_import), stringResource(R.string.data_import_hint)) {
-                    importing = true
+                DataAction(stringResource(R.string.data_restore), stringResource(R.string.data_restore_hint)) {
+                    importing = false
                     lock.expectPicker()
-                    importLauncher.launch(arrayOf("*/*"))
+                    restoreLauncher.launch(arrayOf("*/*"))
+                }
+            }
+            // Pillar 2: Auto Daily SAF Folder Rolling Backup (7-day rolling)
+            item {
+                ListItem(
+                    modifier = Modifier.clickable {
+                        lock.expectPicker()
+                        autoFolderLauncher.launch(null)
+                    }.padding(horizontal = 8.dp),
+                    headlineContent = { Text(stringResource(R.string.auto_backup_title)) },
+                    supportingContent = {
+                        Text(
+                            if (autoBackupUri != null) {
+                                lastAutoBackupDay?.let { stringResource(R.string.auto_backup_last, it.toString()) }
+                                    ?: stringResource(R.string.auto_backup_ready)
+                            } else {
+                                stringResource(R.string.auto_backup_hint)
+                            },
+                        )
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = autoBackupUri != null,
+                            onCheckedChange = { enable ->
+                                if (enable) {
+                                    lock.expectPicker()
+                                    autoFolderLauncher.launch(null)
+                                } else {
+                                    store.settings.autoBackupFolderUri = null
+                                    store.settings.lastAutoBackupDay = null
+                                    AutoBackupKeyStore.clearPassphrase(context)
+                                    autoBackupUri = null
+                                    lastAutoBackupDay = null
+                                }
+                            },
+                        )
+                    },
+                )
+            }
+            if (autoBackupUri != null) {
+                item {
+                    TextButton(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        onClick = {
+                            report {
+                                val pass = AutoBackupKeyStore.loadPassphrase(context)
+                                    ?: return@report resources.getString(R.string.data_backup_failed)
+                                busy = resources.getString(R.string.backup_working)
+                                try {
+                                    store.settings.lastAutoBackupDay = null
+                                    val wrote = store.maybeAutoBackup(pass, LocalDate.now())
+                                    lastAutoBackupDay = store.settings.lastAutoBackupDay
+                                    if (wrote) resources.getString(R.string.auto_backup_done)
+                                    else resources.getString(R.string.data_backup_failed)
+                                } finally {
+                                    pass.wipe()
+                                    busy = null
+                                }
+                            }
+                        },
+                    ) { Text(stringResource(R.string.auto_backup_now)) }
+                }
+            }
+            // Pillar 3: Open Portable JSON Export & Import
+            item {
+                DataAction(stringResource(R.string.data_export_json), stringResource(R.string.data_export_json_hint)) {
+                    showJsonWarning = true
+                }
+            }
+            // Pillar 4: CSV Export & Smart Import (CSV / JSON / Tracker / .ksbackup)
+            item {
+                DataAction(stringResource(R.string.data_export), stringResource(R.string.data_export_hint)) {
+                    lock.expectPicker()
+                    exportCsvLauncher.launch("ks-expenses-${LocalDate.now()}.csv")
                 }
             }
             item {
-                DataAction(stringResource(R.string.data_restore), null) {
-                    importing = false
+                DataAction(stringResource(R.string.data_import), stringResource(R.string.data_import_v25_hint)) {
+                    importing = true
                     lock.expectPicker()
-                    // Every file: providers report the type of a .ksbackup file differently.
-                    restoreLauncher.launch(arrayOf("*/*"))
+                    importLauncher.launch(arrayOf("*/*"))
                 }
             }
 
             if (BuildConfig.STORE_LINK) {
                 item {
                     OfflineUpdatesSection(
-                        BuildConfig.VERSION_NAME, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp),
+                        BuildConfig.VERSION_NAME,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp),
                         onOpenStore = {
-                            // The browser opens the page; the app itself sends nothing.
                             try {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, STORE_PAGE.toUri()))
                             } catch (_: ActivityNotFoundException) {
@@ -380,7 +524,6 @@ fun SettingsScreen(
                     )
                 }
             } else {
-                // The Google Play build has no link: Play updates the app.
                 item { Section(stringResource(R.string.common_app_update_section)) }
                 item { Text(stringResource(R.string.common_app_update_current, BuildConfig.VERSION_NAME), Modifier.padding(horizontal = 24.dp)) }
             }
@@ -417,29 +560,37 @@ fun SettingsScreen(
     }
 
     editing?.let { category ->
-        CategoryDialog(
+        CategoryEditorDialog(
             initialName = categoryLabel(category),
             initialIcon = category.icon,
+            initialKind = category.kind,
+            initialColorIndex = category.colorIndex,
             onDismiss = { editing = null },
-            onSave = { name, icon ->
+            onSave = { name, icon, kind, colorIndex ->
                 val builtinName = resources.categoryLabel(category.copy(name = null))
                 val newName = name.takeIf { category.builtinKey == null || it != builtinName }
-                store.write { store.dao.updateCategory(category.copy(name = newName, icon = icon)) }.also { if (it) editing = null }
+                store.write {
+                    store.dao.updateCategory(category.copy(name = newName, icon = icon, kind = kind, colorIndex = colorIndex))
+                }.also { if (it) editing = null }
             },
         )
     }
     if (addingCategory) {
-        // One id for the whole form, so that saving again never adds it twice.
         val newId = rememberSaveable { TransactionRepository.newId() }
-        CategoryDialog(
+        CategoryEditorDialog(
             initialName = "",
             initialIcon = DefaultCategories.icons.first(),
+            initialKind = CategoryKind.EXPENSE,
+            initialColorIndex = categories.size % DefaultCategories.COLOR_COUNT,
             onDismiss = { addingCategory = false },
-            onSave = { name, icon ->
-                store.write { store.dao.saveOwnCategory(TransactionRepository.numberOf(newId), name, icon) }.also { if (it) addingCategory = false }
+            onSave = { name, icon, kind, colorIndex ->
+                store.write {
+                    store.dao.saveOwnCategory(TransactionRepository.numberOf(newId), name, icon, kind, colorIndex)
+                }.also { if (it) addingCategory = false }
             },
         )
     }
+
     if (choosingPassword) {
         NewBackupPasswordDialog(
             onDone = {
@@ -451,58 +602,102 @@ fun SettingsScreen(
             onDismiss = { choosingPassword = false },
         )
     }
+    if (choosingAutoPassword) {
+        NewBackupPasswordDialog(
+            title = R.string.auto_backup_title,
+            onDone = { pass ->
+                choosingAutoPassword = false
+                val tree = pendingAutoTreeUri.value
+                pendingAutoTreeUri.value = null
+                if (tree != null) {
+                    report {
+                        try {
+                            AutoBackupKeyStore.savePassphrase(context, pass)
+                            store.settings.autoBackupFolderUri = tree.toString()
+                            store.settings.lastAutoBackupDay = null
+                            autoBackupUri = tree.toString()
+                            busy = resources.getString(R.string.backup_working)
+                            val wrote = store.maybeAutoBackup(pass, LocalDate.now())
+                            lastAutoBackupDay = store.settings.lastAutoBackupDay
+                            if (wrote) resources.getString(R.string.auto_backup_done)
+                            else resources.getString(R.string.auto_backup_ready)
+                        } finally {
+                            pass.wipe()
+                            busy = null
+                        }
+                    }
+                } else {
+                    pass.wipe()
+                }
+            },
+            onDismiss = {
+                choosingAutoPassword = false
+                pendingAutoTreeUri.value = null
+            },
+        )
+    }
+
+    if (showJsonWarning) {
+        JsonExportWarningDialog(
+            onExport = {
+                showJsonWarning = false
+                lock.expectPicker()
+                exportJsonLauncher.launch("ks-expense-export-${LocalDate.now()}.json")
+            },
+            onDismiss = { showJsonWarning = false },
+        )
+    }
+
+    csvMapperState?.let { (bytes, preview) ->
+        CsvColumnMapperDialog(
+            preview = preview,
+            onConfirm = { map ->
+                csvMapperState = null
+                scope.launch {
+                    val mapped = store.readMappedCsv(bytes, map)
+                    if (mapped == null) snackbar.showSnackbar(resources.getString(R.string.data_bad_import))
+                    else pendingRestore = mapped.first to RestoreMode.MERGE_SKIP_DUPLICATES
+                }
+            },
+            onDismiss = { csvMapperState = null },
+        )
+    }
+
     lockedFile?.takeIf { busy == null }?.let { file ->
         BackupPasswordDialog(
-            wrong = wrongPassword, onDone = { open(file, it) }, onDismiss = { lockedFile = null },
+            wrong = wrongPassword,
+            onDone = { openEncryptedOrJson(file, it) },
+            onDismiss = { lockedFile = null },
             title = if (importing) R.string.data_import else R.string.data_restore,
         )
     }
     busy?.let { BackupBusyDialog(it) }
-    pendingImport?.let { (file, plan) ->
-        // A second tap before the dialog is gone starts nothing.
-        val saving = rememberSaving()
-        AlertDialog(
-            onDismissRequest = { pendingImport = null },
-            title = { Text(stringResource(R.string.data_import_title)) },
-            text = {
-                Column(Modifier.testTag("import-preview"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.data_import_new, plan.transactions.size.toString()))
-                    Text(stringResource(R.string.data_import_duplicates, plan.duplicates.toString()))
-                    if (plan.unreadable > 0) Text(stringResource(R.string.data_import_unreadable, plan.unreadable.toString()))
-                    SaveFailed(saving)
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = plan.transactions.isNotEmpty(), onClick = {
-                    saving.start {
+
+    pendingRestore?.let { (data, defaultMode) ->
+        RestoreModeDialog(
+            transactionCount = data.transactions.size,
+            defaultMode = defaultMode,
+            onConfirm = { chosenMode ->
+                pendingRestore = null
+                report {
+                    if (chosenMode == RestoreMode.MERGE_SKIP_DUPLICATES) {
                         var added = 0
-                        store.write { added = store.import(file).transactions.size }.also { saved ->
-                            if (saved) {
-                                pendingImport = null
-                                report { resources.getString(R.string.data_imported, added.toString()) }
-                            }
+                        val ok = store.write { added = store.import(data).transactions.size }
+                        if (ok) resources.getString(R.string.data_imported, added.toString())
+                        else resources.getString(R.string.save_failed)
+                    } else {
+                        val safetyPass = AutoBackupKeyStore.loadOrCreateSafetyPassphrase(context)
+                        try {
+                            val ok = store.write { store.restore(data, RestoreMode.REPLACE_ALL, safetyPass) }
+                            if (ok) resources.getQuantityString(R.plurals.data_restored, data.transactions.size, data.transactions.size)
+                            else resources.getString(R.string.save_failed)
+                        } finally {
+                            safetyPass.wipe()
                         }
                     }
-                }) { Text(stringResource(R.string.data_import_add)) }
+                }
             },
-            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text(stringResource(R.string.common_cancel)) } },
-        )
-    }
-    pendingRestore?.let { data ->
-        AlertDialog(
-            onDismissRequest = { pendingRestore = null },
-            title = { Text(stringResource(R.string.data_restore_title)) },
-            text = { Text(stringResource(R.string.data_restore_warning) + " " + stringResource(R.string.common_confirm_cannot_undo)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingRestore = null
-                    report {
-                        if (store.write { store.restore(data) }) resources.getQuantityString(R.plurals.data_restored, data.transactions.size, data.transactions.size)
-                        else resources.getString(R.string.save_failed)
-                    }
-                }) { Text(stringResource(R.string.data_restore)) }
-            },
-            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text(stringResource(R.string.common_cancel)) } },
+            onDismiss = { pendingRestore = null },
         )
     }
 }
@@ -531,7 +726,6 @@ private fun DataAction(title: String, hint: String?, onClick: () -> Unit) {
     )
 }
 
-/** "Same as the system", English, Hindi: the system's per-app language remembers the choice. */
 @Composable
 private fun LanguageChoice() {
     val current = AppCompatDelegate.getApplicationLocales().toLanguageTags().substringBefore('-').substringBefore(',')
@@ -559,40 +753,6 @@ private fun LanguageChoice() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CategoryDialog(initialName: String, initialIcon: String, onDismiss: () -> Unit, onSave: suspend (String, String) -> Boolean) {
-    val saving = rememberSaving()
-    var name by rememberSaveable { mutableStateOf(initialName) }
-    var icon by rememberSaveable { mutableStateOf(initialIcon) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(if (initialName.isEmpty()) R.string.categories_add else R.string.common_rename)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SaveFailed(saving)
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.limited(40) },
-                    label = { Text(stringResource(R.string.categories_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("category-name"),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    (listOf(initialIcon) + DefaultCategories.icons).distinct().forEach {
-                        FilterChip(selected = it == icon, onClick = { icon = it }, label = { Text(it) })
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = { saving.start { onSave(name.trim(), icon) } }) { Text(stringResource(R.string.common_save)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
-    )
-}
-
-/** The names a CSV export may hold, in both of the app's languages, whichever it was written in. */
 private fun Context.csvNames(): CsvNames {
     val both = listOf("en", "hi").map { tag ->
         createConfigurationContext(Configuration(resources.configuration).apply { setLocale(Locale.forLanguageTag(tag)) }).resources

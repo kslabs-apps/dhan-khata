@@ -58,10 +58,22 @@ class AppSettings(context: Context) {
         get() = prefs.getLong(KEY_LAST_LOOK, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let(LocalDate::ofEpochDay)
         set(day) = prefs.edit { if (day == null) remove(KEY_LAST_LOOK) else putLong(KEY_LAST_LOOK, day.toEpochDay()) }
 
+    /** Persisted `OpenDocumentTree` URI for optional daily auto `.ksbackup` snapshots (Spec 94 §7.2). */
+    var autoBackupFolderUri: String?
+        get() = prefs.getString(KEY_AUTO_BACKUP_URI, null)?.takeIf { it.isNotBlank() }
+        set(uri) = prefs.edit { if (uri.isNullOrBlank()) remove(KEY_AUTO_BACKUP_URI) else putString(KEY_AUTO_BACKUP_URI, uri) }
+
+    /** Calendar day when the last rolling daily auto-backup succeeded. */
+    var lastAutoBackupDay: LocalDate?
+        get() = prefs.getLong(KEY_LAST_AUTO_BACKUP_DAY, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let(LocalDate::ofEpochDay)
+        set(day) = prefs.edit { if (day == null) remove(KEY_LAST_AUTO_BACKUP_DAY) else putLong(KEY_LAST_AUTO_BACKUP_DAY, day.toEpochDay()) }
+
     private companion object {
         const val KEY_THEME = "theme"
         const val KEY_REMINDERS = "reminders"
         const val KEY_LAST_LOOK = "reminders_last_look"
         const val KEY_CURRENCY = "default_currency"
+        const val KEY_AUTO_BACKUP_URI = "auto_backup_folder_uri"
+        const val KEY_LAST_AUTO_BACKUP_DAY = "last_auto_backup_day"
     }
 }

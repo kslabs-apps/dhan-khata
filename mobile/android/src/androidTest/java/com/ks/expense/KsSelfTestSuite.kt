@@ -174,6 +174,7 @@ class KsSelfTestSuite {
             step("accounts.bank", ::bankAccount)
             step("accounts.card-bill", ::cardBill)
             step("people.iou", ::person)
+            step("ledger.v25-proofs", ::ledgerV25Proofs)
             step("emi.exact-amounts", ::emi)
             step("entry.edit-delete", ::editAndDelete)
             step("insights.month-year", ::insights)
@@ -229,13 +230,89 @@ class KsSelfTestSuite {
     private fun permissions() {
         val info = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
         val asked = info.requestedPermissions.orEmpty().filterNot { it.startsWith(app.packageName) }.toSet()
-        // The two biometric ones are AndroidX Biometric's, for the app lock.
+        // Zero INTERNET permission; READ_CONTACTS and RECORD_AUDIO are asked strictly on-demand.
+        assertFalse("must never declare INTERNET", Manifest.permission.INTERNET in asked)
         assertEquals(
-            setOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECEIVE_BOOT_COMPLETED),
+            setOf(
+                Manifest.permission.POST_NOTIFICATIONS,
+                Manifest.permission.RECEIVE_BOOT_COMPLETED,
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.RECORD_AUDIO,
+            ),
             asked - Manifest.permission.USE_BIOMETRIC - "android.permission.USE_FINGERPRINT",
         )
         launch()
         assertFalse("reminders are off until they are turned on", app.settings.reminders.value)
+    }
+
+    /** Spec 94 §§2.3 & 3.2: Card IOU_LENT cycle proof, Split exact-paisa proof, Convert-to-EMI proof, and Migration5To6. */
+    private fun ledgerV25Proofs() {
+        // 1. Exact-paisa split proof: ₹1,000.00 / 3 == 333.34 + 333.33 + 333.33
+        val equal = com.ks.expense.ledger.SplitEngine.allocate(
+            totalMinor = 100_000L,
+            mode = com.ks.expense.ledger.SplitMode.EQUAL,
+            participants = listOf(
+                com.ks.expense.ledger.SplitParticipant(null),
+                com.ks.expense.ledger.SplitParticipant("rahul"),
+                com.ks.expense.ledger.SplitParticipant("priya"),
+            ),
+            payerIndex = 0,
+        )
+        assertEquals(listOf(33_334L, 33_333L, 33_333L), equal.map { it.amountMinor })
+        assertEquals(100_000L, equal.sumOf { it.amountMinor })
+
+        // 2. Credit card split + IOU_LENT cycle proof + Ledger.assertReconciled
+        val hdfc = AccountEntity("hdfc_card", "HDFC Card", AccountType.CREDIT_CARD, createdAtEpochMs = 1)
+        val rahul = AccountEntity("rahul", "Rahul", AccountType.PERSON_IOU, createdAtEpochMs = 2)
+        val priya = AccountEntity("priya", "Priya", AccountType.PERSON_IOU, createdAtEpochMs = 3)
+        val cardMeta = CreditCardMetaEntity("hdfc_card", creditLimitMinor = 10_000_000L, statementDay = 10, dueDay = 25)
+        val nowMs = today.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val receipt = com.ks.expense.ledger.SplitEngine.buildYouPaid(
+            totalMinor = 120_000L,
+            currency = "INR",
+            paidByAccountId = hdfc.id,
+            paidByAccountType = hdfc.type,
+            categoryId = 1L,
+            mode = com.ks.expense.ledger.SplitMode.EQUAL,
+            participants = listOf(
+                com.ks.expense.ledger.SplitParticipant(null),
+                com.ks.expense.ledger.SplitParticipant(rahul.id),
+                com.ks.expense.ledger.SplitParticipant(priya.id),
+            ),
+            occurredAtMs = nowMs,
+            zone = zone,
+            note = "Dinner",
+        )
+        runBlocking {
+            dao.replaceAll(starting, emptyList(), accounts = listOf(DefaultAccount.create(1), hdfc, rahul, priya), cards = listOf(cardMeta))
+            app.store.ledger.saveSplit(receipt.splitGroupId, receipt.entries)
+            val allAcc = dao.allAccounts()
+            val allTx = dao.allTransactions()
+            val openings = allAcc.associate { com.ks.expense.ledger.BalanceKey(it.id, it.currency) to it.openingBalanceMinor }
+            val creditCard = com.ks.expense.ledger.CreditCard(hdfc.id, hdfc.currency, cardMeta.creditLimitMinor, cardMeta.statementDay, cardMeta.dueDay, 0L)
+            com.ks.expense.ledger.Ledger.assertReconciled(openings, listOf(creditCard), allTx, today)
+            val balances = com.ks.expense.ledger.Ledger.balances(openings, allTx)
+            assertEquals(-120_000L, balances[com.ks.expense.ledger.BalanceKey(hdfc.id, "INR")])
+            assertEquals(40_000L, balances[com.ks.expense.ledger.BalanceKey(rahul.id, "INR")])
+            assertEquals(40_000L, balances[com.ks.expense.ledger.BalanceKey(priya.id, "INR")])
+            assertEquals(40_000L, com.ks.expense.ledger.Ledger.spend(allTx)["INR"])
+
+            // 3. Convert Expense to EMI atomic proof (no double counting).
+            val lump = entry(TxType.EXPENSE, 600_000L, hdfc.id, null, 1L, "Monitor", today)
+            app.store.ledger.save(lump)
+            val plan = app.store.ledger.convertExpenseToEmi(lump.id, "Monitor EMI", 100_000L, 6, today.dayOfMonth, today)
+            assertEquals(null, dao.transaction(lump.id))
+            assertEquals(plan.id, dao.emiPlan(plan.id)?.id)
+            com.ks.expense.ledger.Ledger.assertReconciled(openings, listOf(creditCard), dao.allTransactions(), today)
+        }
+
+        // 4. Verify Migration5To6 statements contain all required schema elements.
+        val joined = com.ks.expense.data.Migration5To6.STATEMENTS.joinToString("\n")
+        assertTrue(joined.contains("split_group_id"))
+        assertTrue(joined.contains("due_epoch_day"))
+        assertTrue(joined.contains("repayment_bank_id"))
+        assertTrue(joined.contains("friend_groups"))
+        assertTrue(joined.contains("friend_group_members"))
     }
 
     /** D67: the app looks for nothing itself; "Check for updates" opens its place on the KS Labs page in the browser. */

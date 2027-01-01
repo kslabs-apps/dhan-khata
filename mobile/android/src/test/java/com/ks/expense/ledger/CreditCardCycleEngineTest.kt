@@ -366,4 +366,84 @@ class CreditCardCycleEngineTest {
         assertEquals(listOf(500L to "2026-07-14"), bills("2026-06-15", added = "2026-06-15", opening = 500))
         assertEquals(listOf(500L to "2026-06-14"), bills("2026-06-15", added = "2026-06-14", opening = 500))
     }
+
+    // Spec 94 §2.3 P0 invariant: card IOU_LENT charges the statement without inflating personal spend!
+    @Test fun splitDinnerOnCardIncludesFriendIouLentInBillWithoutInflatingSpend() {
+        val hdfcCard = CreditCard("hdfc_card", "INR", creditLimitMinor = 100_000_00, statementDay = 15, dueDay = 5)
+        val openings = mapOf(
+            BalanceKey("hdfc_bank", "INR") to 50_000_00L,
+            BalanceKey("hdfc_card", "INR") to 0L,
+            BalanceKey("rahul", "INR") to 0L,
+            BalanceKey("priya", "INR") to 0L,
+        )
+        val d = day("2027-01-01").toEpochDay()
+        val splitEntries = listOf(
+            Entry(TxType.EXPENSE, 400_00, "hdfc_card", epochDay = d),
+            Entry(TxType.IOU_LENT, 400_00, "hdfc_card", "rahul", epochDay = d),
+            Entry(TxType.IOU_LENT, 400_00, "hdfc_card", "priya", epochDay = d),
+        )
+        val stBeforeBill = CreditCardCycleEngine.status(hdfcCard, splitEntries, day("2027-01-02"))
+        assertEquals(0L, stBeforeBill.billedUnpaidDueMinor)
+        assertEquals(1_200_00L, stBeforeBill.nextBillMinor)
+        assertEquals(1_200_00L, stBeforeBill.balanceOwedMinor)
+        assertEquals(120L, stBeforeBill.utilizationBps)
+        assertEquals(mapOf("INR" to 400_00L), Ledger.spend(splitEntries))
+        val bal1 = Ledger.balances(openings, splitEntries)
+        assertEquals(400_00L, bal1[BalanceKey("rahul", "INR")])
+        assertEquals(400_00L, bal1[BalanceKey("priya", "INR")])
+        assertEquals(-1_200_00L, bal1[BalanceKey("hdfc_card", "INR")])
+        Ledger.assertReconciled(openings, listOf(hdfcCard), splitEntries, day("2027-01-02"))
+
+        val stBilled = CreditCardCycleEngine.status(hdfcCard, splitEntries, day("2027-01-16"))
+        assertEquals(1_200_00L, stBilled.billedUnpaidDueMinor)
+        assertEquals(0L, stBilled.nextBillMinor)
+
+        val settled = splitEntries + listOf(
+            Entry(TxType.CARD_BILL, 1_200_00, "hdfc_bank", "hdfc_card", epochDay = day("2027-01-20").toEpochDay()),
+            Entry(TxType.IOU_REPAID, 400_00, "rahul", "hdfc_bank", epochDay = day("2027-01-21").toEpochDay()),
+            Entry(TxType.IOU_REPAID, 400_00, "priya", "hdfc_bank", epochDay = day("2027-01-22").toEpochDay()),
+        )
+        assertEquals(mapOf("INR" to 400_00L), Ledger.spend(settled))
+        val bal2 = Ledger.balances(openings, settled)
+        assertEquals(0L, bal2[BalanceKey("hdfc_card", "INR")])
+        assertEquals(0L, bal2[BalanceKey("rahul", "INR")])
+        assertEquals(0L, bal2[BalanceKey("priya", "INR")])
+        assertEquals(49_600_00L, bal2[BalanceKey("hdfc_bank", "INR")])
+        Ledger.assertReconciled(openings, listOf(hdfcCard), settled, day("2027-01-22"))
+    }
+
+    // Spec 94 §2.3 P0 invariant: Convert Expense to EMI removes lump-sum EXPENSE so principal + instalments never double-count.
+    @Test fun convertExpenseToEmiNeverDoubleCountsSpendOrLimit() {
+        val baseCard = CreditCard("hdfc_card", "INR", creditLimitMinor = 100_000_00, statementDay = 15, dueDay = 5)
+        val openings = mapOf(BalanceKey("hdfc_card", "INR") to 0L)
+        val d0 = day("2027-01-01").toEpochDay()
+
+        // Before conversion: ₹12,000 lump-sum EXPENSE on card.
+        val before = listOf(Entry(TxType.EXPENSE, 12_000_00, "hdfc_card", epochDay = d0))
+        val stBefore = CreditCardCycleEngine.status(baseCard, before, day("2027-01-02"))
+        assertEquals(12_000_00L, stBefore.balanceOwedMinor)
+        assertEquals(88_000_00L, stBefore.availableMinor)
+        assertEquals(mapOf("INR" to 12_000_00L), Ledger.spend(before))
+        Ledger.assertReconciled(openings, listOf(baseCard), before, day("2027-01-02"))
+
+        // Immediately after conversion (6 x ₹2,000, 0 paid): lump-sum removed, emiHeldMinor = ₹12,000.
+        val afterConvertCard = baseCard.copy(emiHeldMinor = 12_000_00)
+        val stAfterConvert = CreditCardCycleEngine.status(afterConvertCard, emptyList(), day("2027-01-02"))
+        assertEquals(0L, stAfterConvert.balanceOwedMinor)
+        assertEquals(88_000_00L, stAfterConvert.availableMinor)
+        assertTrue(Ledger.spend(emptyList()).isEmpty())
+        Ledger.assertReconciled(openings, listOf(afterConvertCard), emptyList(), day("2027-01-02"))
+
+        // After 2 instalments paid (₹4,000 owed, ₹8,000 held): spend = ₹4,000, available = ₹88,000 (never ₹16,000!).
+        val twoPaid = listOf(
+            Entry(TxType.EMI_PAYMENT, 2_000_00, "hdfc_card", epochDay = day("2027-02-05").toEpochDay()),
+            Entry(TxType.EMI_PAYMENT, 2_000_00, "hdfc_card", epochDay = day("2027-03-05").toEpochDay()),
+        )
+        val cardAfterTwo = baseCard.copy(emiHeldMinor = 8_000_00)
+        val stTwo = CreditCardCycleEngine.status(cardAfterTwo, twoPaid, day("2027-03-06"))
+        assertEquals(4_000_00L, stTwo.balanceOwedMinor)
+        assertEquals(88_000_00L, stTwo.availableMinor)
+        assertEquals(mapOf("INR" to 4_000_00L), Ledger.spend(twoPaid))
+        Ledger.assertReconciled(openings, listOf(cardAfterTwo), twoPaid, day("2027-03-06"))
+    }
 }

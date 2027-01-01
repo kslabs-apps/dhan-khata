@@ -40,7 +40,7 @@ class ImportTest {
         account = { if (it.id == DefaultAccount.ID) listOf("Cash", "नकद") else listOf(it.name) },
     )
 
-    private fun csv(vararg rows: String) = "\uFEFF" + Csv.HEADER + "\r\n" + rows.joinToString("") { "$it\r\n" }
+    private fun csv(vararg rows: String) = "\uFEFF" + Csv.LEGACY_HEADER + "\r\n" + rows.joinToString("") { "$it\r\n" }
 
     private fun read(text: String, current: BackupData) = Import.readCsv(text, current, names, zone, 5)!!
 
@@ -102,5 +102,15 @@ class ImportTest {
 
     @Test fun whatIsNotOurCsvIsRefused() {
         assertNull(Import.readCsv("a,b\r\n1,2", data(), names, zone, 5))
+    }
+
+    @Test fun extendedTenColumnCsvPreservesSplitGroupAndContactNote() {
+        val text = "\uFEFF" + Csv.HEADER + "\r\n" +
+            "2026-12-01,20.00,INR,Food,Tea,Expense,Rohan Bank,,sp_42,Office team\r\n"
+        val (file, unreadable) = read(text, data())
+        assertEquals(0, unreadable)
+        val entry = file.transactions.single()
+        assertEquals("sp_42", entry.splitGroupId)
+        assertEquals("Office team", file.accounts.single { it.id == entry.accountId }.contactNote)
     }
 }

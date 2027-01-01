@@ -6,15 +6,22 @@ import android.net.Uri
 import android.util.Log
 import com.ks.expense.BuildConfig
 import com.ks.expense.accounts.Overview
+import com.ks.expense.backup.AutoSafBackupManager
 import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupJson
 import com.ks.expense.backup.BackupRead
 import com.ks.expense.backup.Csv
+import com.ks.expense.backup.CsvColumnMap
+import com.ks.expense.backup.CsvImport
 import com.ks.expense.backup.CsvNames
 import com.ks.expense.backup.Import
 import com.ks.expense.backup.ImportPlan
 import com.ks.expense.backup.KsBackup
+import com.ks.expense.backup.KumarSumitTrackerBridge
+import com.ks.expense.backup.PortableJsonResult
+import com.ks.expense.backup.RestoreMode
 import com.ks.expense.backup.readUpTo
+import com.ks.expense.ledger.AccountType
 import com.ks.expense.ledger.TxType
 import com.ks.expense.recurring.Cycle
 import com.ks.expense.recurring.Recurrence
@@ -75,11 +82,16 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         accounts.map { DefaultAccount.shown(it, currency) }
     }
 
-    /** Writes every transaction as CSV to [uri]; returns how many. */
+    /** Writes every transaction as CSV to [uri] (including `split_group_id` & `contact_note`); returns how many. */
     suspend fun exportCsv(uri: Uri, zone: ZoneId, category: (Category) -> String, type: (TxType) -> String, account: (AccountEntity) -> String): Int {
         val categories = dao.allCategories().associate { it.id to category(it) }
-        val accounts = dao.allAccounts().associate { it.id to account(it) }
+        val accountEntities = dao.allAccounts().associateBy { it.id }
         val rows = dao.allTransactions().map {
+            val src = accountEntities[it.accountId]
+            val dst = it.targetAccountId?.let(accountEntities::get)
+            val contactNote = listOfNotNull(dst, src)
+                .firstOrNull { acc -> acc.type == AccountType.PERSON_IOU && !acc.contactNote.isNullOrBlank() }
+                ?.contactNote.orEmpty()
             Csv.Row(
                 date = Months.localDate(it.occurredAtMs, zone),
                 amountMinor = it.amountMinor,
@@ -87,13 +99,44 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
                 category = it.categoryId?.let(categories::get).orEmpty(),
                 note = it.note.orEmpty(),
                 type = type(it.txType),
-                account = accounts[it.accountId].orEmpty(),
-                toAccount = it.targetAccountId?.let(accounts::get).orEmpty(),
+                account = src?.let(account).orEmpty(),
+                toAccount = dst?.let(account).orEmpty(),
+                splitGroupId = it.splitGroupId.orEmpty(),
+                contactNote = contactNote,
             )
         }
         val text = StringBuilder().also { Csv.write(rows, it) }.toString()
         writeText(uri, text)
         return rows.size
+    }
+
+    /** Pillar 3: exports open portable `ks-expense-backup` v7 JSON to [uri]. Returns transaction count. */
+    suspend fun exportJson(uri: Uri): Int = withContext(NonCancellable) {
+        val data = currentData()
+        val text = BackupJson.write(data, System.currentTimeMillis())
+        writeText(uri, text)
+        data.transactions.size
+    }
+
+    /** Pillar 3: auto-detects native `ks-expense-backup` v1..v7 AND *Kumar Sumit Expense Tracker* JSON exports. */
+    suspend fun readPortableJson(bytes: ByteArray): PortableJsonResult? = withContext(Dispatchers.Default) {
+        KumarSumitTrackerBridge.readPortableJson(
+            bytes.toString(Charsets.UTF_8),
+            currentData(),
+            ZoneId.systemDefault(),
+            System.currentTimeMillis(),
+        )
+    }
+
+    /** Pillar 4: imports an arbitrary CSV (*Easy Hisab*, *Gist Money*, bank statement) using [map]. */
+    suspend fun readMappedCsv(bytes: ByteArray, map: CsvColumnMap): Pair<BackupData, Int>? = withContext(Dispatchers.Default) {
+        CsvImport.importMapped(
+            bytes.toString(Charsets.UTF_8),
+            map,
+            currentData(),
+            ZoneId.systemDefault(),
+            System.currentTimeMillis(),
+        )
     }
 
     /**
@@ -130,6 +173,8 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         cards = dao.allCards(),
         emiPlans = dao.allEmiPlans(),
         syncIds = dao.allSyncIds(),
+        friendGroups = dao.allFriendGroups(),
+        friendGroupMembers = dao.allFriendGroupMembers(),
     ).withPresentIds()
 
     /** A deleted record keeps its id in the database (a tombstone); a backup holds only what is there. */
@@ -142,6 +187,7 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
             "credit_card_meta" to cards.map { it.accountId }.toSet(),
             "emi_plans" to emiPlans.map { it.id }.toSet(),
             "transactions" to transactions.map { it.id }.toSet(),
+            "friend_groups" to friendGroups.map { it.id }.toSet(),
         )
         return copy(syncIds = syncIds.filter { it.localId in present[it.kind].orEmpty() })
     }
@@ -241,9 +287,63 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         }
     }
 
+    /** Full replacement restore (kept for backward compatibility with existing callers). */
     suspend fun restore(data: BackupData) {
-        dao.replaceAll(data.categories, data.transactions, data.budgets, data.rules, data.accounts, data.cards, data.emiPlans, data.syncIds)
+        dao.replaceAll(
+            data.categories,
+            data.transactions,
+            data.budgets,
+            data.rules,
+            data.accounts,
+            data.cards,
+            data.emiPlans,
+            data.syncIds,
+            data.friendGroups,
+            data.friendGroupMembers,
+        )
         data.defaultCurrency?.let { settings.setDefaultCurrency(it) }
+    }
+
+    /**
+     * Restore supporting both [RestoreMode.MERGE_SKIP_DUPLICATES] and [RestoreMode.REPLACE_ALL].
+     * When [mode] is [RestoreMode.REPLACE_ALL] and [safetyPassword] is supplied, writes an encrypted
+     * timestamped local pre-restore safety `.ksbackup` snapshot BEFORE modifying the database.
+     */
+    suspend fun restore(data: BackupData, mode: RestoreMode, safetyPassword: CharArray? = null): ImportPlan? {
+        if (mode == RestoreMode.MERGE_SKIP_DUPLICATES) {
+            return import(data)
+        }
+        if (safetyPassword != null) {
+            val channel = if (BuildConfig.DEBUG) "dev" else "prod"
+            val safetyDir = java.io.File(context.noBackupFilesDir, "safety-backups")
+            AutoSafBackupManager.writePreRestoreSafetySnapshot(
+                safetyDir,
+                currentData(),
+                safetyPassword,
+                BuildConfig.VERSION_NAME,
+                channel,
+            )
+        }
+        restore(data)
+        return null
+    }
+
+    /** Pillar 2: writes daily rolling `.ksbackup` to the user-granted SAF folder if not already written today. */
+    suspend fun maybeAutoBackup(password: CharArray, today: LocalDate = LocalDate.now()): Boolean {
+        val uriText = settings.autoBackupFolderUri ?: return false
+        val channel = if (BuildConfig.DEBUG) "dev" else "prod"
+        val wrote = AutoSafBackupManager.writeIfDue(
+            context = context,
+            treeUri = Uri.parse(uriText),
+            today = today,
+            lastWrittenDay = settings.lastAutoBackupDay,
+            data = currentData(),
+            password = password,
+            appVersion = BuildConfig.VERSION_NAME,
+            channel = channel,
+        )
+        if (wrote) settings.lastAutoBackupDay = today
+        return wrote
     }
 
     private suspend fun writeText(uri: Uri, text: String) = writeBytes(uri, text.toByteArray(Charsets.UTF_8))

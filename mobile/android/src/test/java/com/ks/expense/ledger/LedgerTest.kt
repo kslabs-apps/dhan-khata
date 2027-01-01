@@ -36,10 +36,12 @@ class LedgerTest {
         listOf(TxType.TRANSFER, "bank", "cash", -700, 700, 0, 0, 0),
         listOf(TxType.TRANSFER, "cash", "bank", 700, -700, 0, 0, 0),
         listOf(TxType.IOU_LENT, "bank", "ravi", -700, 0, 0, 700, 0),
+        listOf(TxType.IOU_LENT, "card", "ravi", 0, 0, -700, 700, 0),
         listOf(TxType.IOU_REPAID, "ravi", "bank", 700, 0, 0, -700, 0),
         listOf(TxType.IOU_BORROWED, "ravi", "cash", 0, 700, 0, -700, 0),
         listOf(TxType.IOU_REPAID_BY_ME, "cash", "ravi", 0, -700, 0, 700, 0),
         listOf(TxType.IOU_WRITEOFF, "ravi", null, 0, 0, 0, -700, 700),
+        listOf(TxType.EXPENSE_BY_PERSON, "ravi", null, 0, 0, 0, -700, 700),
         listOf(TxType.CARD_BILL, "bank", "card", -700, 0, 700, 0, 0),
         listOf(TxType.EMI_PAYMENT, "bank", null, -700, 0, 0, 0, 700),
         listOf(TxType.EMI_PAYMENT, "card", null, 0, 0, -700, 0, 700),
@@ -67,11 +69,12 @@ class LedgerTest {
             TxType.CARD_REFUND to { a, t -> t == null && a == CREDIT_CARD },
             TxType.INCOME to { a, t -> t == null && a in money },
             TxType.TRANSFER to { a, t -> a in money && t in money },
-            TxType.IOU_LENT to { a, t -> a in money && t == PERSON_IOU },
+            TxType.IOU_LENT to { a, t -> a in (money + CREDIT_CARD) && t == PERSON_IOU },
             TxType.IOU_REPAID to { a, t -> a == PERSON_IOU && t in money },
             TxType.IOU_BORROWED to { a, t -> a == PERSON_IOU && t in money },
             TxType.IOU_REPAID_BY_ME to { a, t -> a in money && t == PERSON_IOU },
             TxType.IOU_WRITEOFF to { a, t -> a == PERSON_IOU && t == null },
+            TxType.EXPENSE_BY_PERSON to { a, t -> a == PERSON_IOU && t == null },
             TxType.CARD_BILL to { a, t -> a in money && t == CREDIT_CARD },
             TxType.EMI_PAYMENT to { a, t -> (a == BANK_UPI || a == CREDIT_CARD) && t == null },
         )
@@ -150,5 +153,32 @@ class LedgerTest {
         assertEquals("1969-12", LedgerDay.of(-1, ZoneOffset.UTC).yearMonth)
         LedgerDay.of(Long.MAX_VALUE, ZoneId.of("Asia/Kolkata"))
         LedgerDay.of(Long.MIN_VALUE, ZoneId.of("Asia/Kolkata"))
+    }
+
+    @Test fun assertReconciledHoldsAcrossAllTypesAndCatchesOnePaisaDrift() {
+        val today = LocalDate.parse("2027-01-15")
+        val card = CreditCard("card", "INR", creditLimitMinor = 10_000_00, statementDay = 15, dueDay = 5, openingOwedMinor = 250_00)
+        val open = mapOf(inr("bank") to 50_000_00L, inr("cash") to 5_000_00L, inr("card") to -250_00L, inr("ravi") to 0L)
+        val entries = listOf(
+            Entry(TxType.INCOME, 85_000_00, "bank", epochDay = today.toEpochDay()),
+            Entry(TxType.EXPENSE, 400_00, "card", epochDay = today.toEpochDay()),
+            Entry(TxType.IOU_LENT, 400_00, "card", "ravi", epochDay = today.toEpochDay()),
+            Entry(TxType.EXPENSE_BY_PERSON, 150_00, "ravi", epochDay = today.toEpochDay()),
+            Entry(TxType.CARD_REFUND, 50_00, "card", epochDay = today.toEpochDay()),
+            Entry(TxType.CARD_BILL, 1_000_00, "bank", "card", epochDay = today.toEpochDay()),
+            Entry(TxType.TRANSFER, 2_000_00, "bank", "cash", epochDay = today.toEpochDay()),
+            Entry(TxType.EMI_PAYMENT, 1_000_00, "card", epochDay = today.toEpochDay()),
+            Entry(TxType.IOU_REPAID, 200_00, "ravi", "cash", epochDay = today.toEpochDay()),
+            Entry(TxType.IOU_BORROWED, 300_00, "ravi", "cash", epochDay = today.toEpochDay()),
+            Entry(TxType.IOU_REPAID_BY_ME, 100_00, "cash", "ravi", epochDay = today.toEpochDay()),
+            Entry(TxType.IOU_WRITEOFF, 50_00, "ravi", epochDay = today.toEpochDay()),
+        )
+        val report = Ledger.assertReconciled(open, listOf(card), entries, today)
+        assertEquals(true, report.isReconciled)
+
+        // Even a 1-paisa opening mismatch on the card MUST fail reconciliation.
+        assertThrows(IllegalStateException::class.java) {
+            Ledger.assertReconciled(open, listOf(card.copy(openingOwedMinor = 250_01)), entries, today)
+        }
     }
 }

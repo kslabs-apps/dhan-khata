@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [2.5.0] - 2027-01-01
+
+- **Emerald Ledger Dashboard & 4 Pure-Compose Canvas Charts:** revamped Home (`This Month`, `FY`, `Lifetime` KPI strip, `Budget Pace Arc`, Due Soon/Subscriptions with `Autopay` & `Lifetime ₹`, persistent Voice/Split bar) and Insights (5 period filters, interactive Category Donut with `< 4%` grouping, 12-Month Stacked/Dual Bars, Ticket-Size Histogram with median/P90, Multi-Year Cashflow + YoY deltas, and toggleable Khata Daily Heatmap Calendar). Zero third-party chart libraries.
+- **Credit Card `IOU_LENT` Accounting & Zero Double-Counting:** credit card splits now count toward statement owed, unbilled next bill, and utilization while adding `₹0` to personal spend; added `EXPENSE_BY_PERSON` for friend-paid bills, atomic 1-tap `Convert Expense to EMI`, and `Ledger.assertReconciled` checks across every card and currency (exact `0`-paisa drift).
+- **Bank-to-Card Cover Tracker:** Liquidity & Card-Cover banner on Accounts (`Total Bank + Cash`, `Reserved for Card Swipes`, `Net Free Balance`, `Net People Khata`), pinned repayment bank per credit card, and amber `"Add ₹X to <Bank> before <dueDay>"` shortfall alerts.
+- **Contacts, Inline Add & Bill Splitting:** 3-path friend adding (Manual, zero-permission `Pick 1 Contact`, and on-demand `READ_CONTACTS` multi-select scan with offline privacy badge), zero-exit inline `+ Add "<Name>" + Side Note` saving to encrypted SQLCipher only unless opted into phone contacts, reusable Friend Groups, promise-date badges, running balance after every Khata row, zero-internet `upi://pay` / Share summary intents, and atomic integer-paise Split Bill (`= Equal`, `₹ Exact`, `% Percent`, `× Shares`).
+- **Inline `+ New Category` & Income Kinds:** create categories mid-entry without losing the typed amount, with `EXPENSE | INCOME | BOTH` kinds, 32 icons, seeded Income categories, and persistent 12-hue chart colors.
+- **Offline EN/HI Voice Dictation (`0 INTERNET`):** on-demand `RECORD_AUDIO` using Android on-device speech recognition (with typed English/Hindi/Hinglish fallback) parsed into a 1-tap `Ready to Save` sheet with inline missing-friend add.
+- **4-Pillar SAF Data Portability (`0 INTERNET`):** encrypted `.ksbackup` Backup & Restore (`BackupJson v7`), optional **Daily Auto-Backup SAF Folder** (7 rolling encrypted snapshots with Keystore-sealed passphrase), **Open Portable JSON** export/import (auto-detecting *Kumar Sumit Expense Tracker* JSON), **CSV Export & 1-Screen Column-Mapper CSV Import** (*Easy Hisab*, *Gist Money*, bank Debit/Credit statements), and safe `Merge (Skip Duplicates)` vs `Replace All` (with automatic local pre-restore safety `.ksbackup`).
+
 ## [0.9.0] - 2026-12-27
 
 - **Restoring a backup works again.** In version 0.8.0 it always failed and changed nothing; your backup files are fine. A deleted EMI payment can be entered again too.

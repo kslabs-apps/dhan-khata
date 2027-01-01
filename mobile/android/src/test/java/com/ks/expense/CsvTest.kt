@@ -11,14 +11,14 @@ class CsvTest {
         Csv.write(
             listOf(
                 Csv.Row(LocalDate.of(2026, 11, 24), 12_345_650, "INR", "Food", "Lunch", "Expense", "Cash"),
-                Csv.Row(LocalDate.of(2026, 11, 25), 500, "JPY", "", "", "Card bill", "Bank, main", "My card"),
+                Csv.Row(LocalDate.of(2026, 11, 25), 500, "JPY", "", "", "Card bill", "Bank, main", "My card", "sp_01", "Office team"),
             ),
             out,
         )
         assertEquals(
-            "\uFEFFdate,amount,currency,category,note,type,account,to_account\r\n" +
-                "2026-11-24,123456.50,INR,Food,Lunch,Expense,Cash,\r\n" +
-                "2026-11-25,500,JPY,,,Card bill,\"Bank, main\",My card\r\n",
+            "\uFEFFdate,amount,currency,category,note,type,account,to_account,split_group_id,contact_note\r\n" +
+                "2026-11-24,123456.50,INR,Food,Lunch,Expense,Cash,,,\r\n" +
+                "2026-11-25,500,JPY,,,Card bill,\"Bank, main\",My card,sp_01,Office team\r\n",
             out.toString(),
         )
     }
@@ -36,6 +36,8 @@ class CsvTest {
         assertEquals("'+91 phone", Csv.field("+91 phone"))
         assertEquals("'-5", Csv.field("-5"))
         assertEquals("'@x", Csv.field("@x"))
+        assertEquals("'\tcmd", Csv.field("\tcmd"))
+        assertEquals("\"'\rcmd\"", Csv.field("\rcmd"))
         assertEquals("\"'=1,2\"", Csv.field("=1,2"))
     }
 }

@@ -13,9 +13,10 @@ import com.ks.expense.ledger.EmiStatus
 import com.ks.expense.ledger.LedgerEntry
 import com.ks.expense.ledger.TxType
 import com.ks.expense.transactions.Money
+import com.ks.expense.transactions.limited
 import java.time.LocalDate
 
-/** Where money is (specs/plan-v2.md). Its balance is never stored: it is always summed from the transactions. */
+/** Where money is. Its balance is never stored: it is always summed from the transactions. */
 @Entity(tableName = "accounts")
 data class AccountEntity(
     @PrimaryKey val id: String,
@@ -26,6 +27,49 @@ data class AccountEntity(
     @ColumnInfo(name = "contact_note") val contactNote: String? = null,
     @ColumnInfo(name = "is_archived") val isArchived: Boolean = false,
     @ColumnInfo(name = "created_at_epoch_ms") val createdAtEpochMs: Long,
+    val phone: String? = null,
+    @ColumnInfo(name = "repayment_bank_id") val repaymentBankId: String? = null,
+) {
+    companion object {
+        const val MAX_CONTACT_NOTE = 200
+
+        fun sanitizeContactNote(note: String?): String? =
+            note?.trim()?.takeIf { it.isNotEmpty() }?.limited(MAX_CONTACT_NOTE)
+    }
+}
+
+/** A reusable group of friends (e.g. "Flatmates", "Goa Trip") for 1-tap bill splitting. */
+@Entity(tableName = "friend_groups")
+data class FriendGroupEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val icon: String,
+    @ColumnInfo(name = "created_at_epoch_ms") val createdAtEpochMs: Long,
+)
+
+/** Membership linking a [FriendGroupEntity] to a `PERSON_IOU` [AccountEntity]. */
+@Entity(
+    tableName = "friend_group_members",
+    primaryKeys = ["group_id", "person_account_id"],
+    foreignKeys = [
+        ForeignKey(
+            entity = FriendGroupEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["group_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = AccountEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["person_account_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("person_account_id")],
+)
+data class FriendGroupMemberEntity(
+    @ColumnInfo(name = "group_id") val groupId: String,
+    @ColumnInfo(name = "person_account_id") val personAccountId: String,
 )
 
 /** The account every expense was paid from before there were accounts, and the one a quick add uses. */
@@ -137,6 +181,7 @@ data class EmiPlanEntity(
         Index("currency"),
         // The month and search screens read by time, in the phone's time zone of the moment.
         Index("occurred_at_ms"),
+        Index("split_group_id"),
     ],
 )
 data class TransactionEntity(
@@ -158,6 +203,8 @@ data class TransactionEntity(
     val note: String? = null,
     @ColumnInfo(name = "created_at_epoch_ms") val createdAtEpochMs: Long,
     @ColumnInfo(name = "refund_statement_day") override val refundStatementDay: Long? = null,
+    @ColumnInfo(name = "split_group_id") val splitGroupId: String? = null,
+    @ColumnInfo(name = "due_epoch_day") val dueEpochDay: Long? = null,
 ) : LedgerEntry
 
 /** One row of the balance query: what an account's transactions add up to in one currency. */
@@ -177,3 +224,10 @@ data class LedgerRow(
     @ColumnInfo(name = "epoch_day") override val epochDay: Long,
     @ColumnInfo(name = "refund_statement_day") override val refundStatementDay: Long? = null,
 ) : LedgerEntry
+
+/** SQL projection for multi-year cashflow analytics. */
+data class YearlyCashflowRowSql(
+    val year: Int,
+    @ColumnInfo(name = "income_minor") val incomeMinor: Long,
+    @ColumnInfo(name = "spend_minor") val spendMinor: Long,
+)

@@ -4,10 +4,13 @@ import com.ks.expense.backup.BackupData
 import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Budget
 import com.ks.expense.data.Category
+import com.ks.expense.data.CategoryKind
 import com.ks.expense.data.CreditCardMetaEntity
 import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.EmiPlanEntity
 import com.ks.expense.data.Expense
+import com.ks.expense.data.FriendGroupEntity
+import com.ks.expense.data.FriendGroupMemberEntity
 import com.ks.expense.data.RecurringRule
 import com.ks.expense.data.TransactionRepository
 import com.ks.expense.ledger.AccountType
@@ -101,5 +104,29 @@ class BackupDataTest {
         val ravi = AccountEntity("ravi", "Ravi", AccountType.PERSON_IOU, createdAtEpochMs = 1)
         fun valid(accountId: String) = full.copy(accounts = listOf(cash, card, ravi), rules = listOf(rent.copy(accountId = accountId))).isValid()
         assertEquals(listOf(true, true, false, false), listOf(DefaultAccount.ID, "card", "ravi", "gone").map(::valid))
+    }
+
+    @Test fun v25FieldsAndFriendGroupsAreValidated() {
+        val bank = AccountEntity("bank", "HDFC", AccountType.BANK_UPI, createdAtEpochMs = 1)
+        val ravi = AccountEntity("ravi", "Ravi", AccountType.PERSON_IOU, contactNote = "Office", phone = "+919999999999", createdAtEpochMs = 1)
+        val linkedCard = card.copy(repaymentBankId = "bank")
+        val incomeCat = Category(10, "salary", "Salary", "💼", false, 10, kind = CategoryKind.INCOME, colorIndex = 7)
+        val group = FriendGroupEntity("g1", "Flatmates", "🏠", 1)
+        val member = FriendGroupMemberEntity("g1", "ravi")
+        val valid = full.copy(
+            categories = listOf(food, incomeCat),
+            accounts = listOf(cash, bank, linkedCard, ravi),
+            friendGroups = listOf(group),
+            friendGroupMembers = listOf(member),
+        )
+        assertTrue(valid.isValid())
+
+        // Invalid contactNote > 200 chars, invalid repaymentBankId, invalid kind/colorIndex, non-person group member.
+        assertFalse(valid.copy(accounts = listOf(cash, bank, linkedCard, ravi.copy(contactNote = "x".repeat(201)))).isValid())
+        assertFalse(valid.copy(accounts = listOf(cash, bank, card.copy(repaymentBankId = "ravi"), ravi)).isValid())
+        assertFalse(valid.copy(categories = listOf(food.copy(kind = "UNKNOWN"), incomeCat)).isValid())
+        assertFalse(valid.copy(categories = listOf(food.copy(colorIndex = 12), incomeCat)).isValid())
+        assertFalse(valid.copy(friendGroupMembers = listOf(FriendGroupMemberEntity("g1", "bank"))).isValid())
+        assertFalse(valid.copy(friendGroupMembers = listOf(FriendGroupMemberEntity("missing", "ravi"))).isValid())
     }
 }

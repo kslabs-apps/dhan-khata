@@ -40,6 +40,34 @@ abstract class ExpenseDao {
     @Query("SELECT * FROM transactions WHERE id = :id")
     abstract suspend fun transaction(id: String): TransactionEntity?
 
+    @Query("SELECT * FROM transactions WHERE split_group_id = :splitGroupId ORDER BY occurred_at_ms, created_at_epoch_ms, id")
+    abstract suspend fun bySplitGroup(splitGroupId: String): List<TransactionEntity>
+
+    @Query("DELETE FROM transactions WHERE split_group_id = :splitGroupId")
+    abstract suspend fun deleteSplitGroup(splitGroupId: String)
+
+    /** Atomically replaces all rows sharing one [splitGroupId]. */
+    @Transaction
+    open suspend fun saveSplitGroup(splitGroupId: String, entries: List<TransactionEntity>) {
+        deleteSplitGroup(splitGroupId)
+        insertTransactions(entries)
+    }
+
+    /** Per-year income & spend aggregation for fast multi-year analytics. */
+    @Query(
+        """
+        SELECT CAST(substr(year_month, 1, 4) AS INTEGER) AS year,
+               SUM(CASE WHEN tx_type = 'INCOME' THEN amount_minor ELSE 0 END) AS income_minor,
+               SUM(CASE WHEN tx_type IN ('EXPENSE', 'EMI_PAYMENT', 'IOU_WRITEOFF', 'EXPENSE_BY_PERSON') THEN amount_minor
+                        WHEN tx_type = 'CARD_REFUND' THEN -amount_minor ELSE 0 END) AS spend_minor
+        FROM transactions
+        WHERE currency = :currency
+        GROUP BY year
+        ORDER BY year ASC
+        """,
+    )
+    abstract suspend fun yearlyCashflow(currency: String): List<YearlyCashflowRowSql>
+
     @Query("$EXPENSES ORDER BY occurred_at_ms, created_at_epoch_ms, id")
     abstract suspend fun allExpenses(): List<Expense>
 
@@ -194,6 +222,27 @@ abstract class ExpenseDao {
         deleteEmiPlanRow(id)
     }
 
+    /**
+     * Atomically converts a lump-sum `EXPENSE` on a card or bank account into an [EmiPlanEntity] (Spec 94 §2.3).
+     * Removes the lump-sum `EXPENSE` so principal + future `EMI_PAYMENT` instalments are never double-counted.
+     * Returns the removed expense for optional undo, or throws if preconditions fail.
+     */
+    @Transaction
+    open suspend fun convertExpenseToEmiTx(expenseId: String, plan: EmiPlanEntity): TransactionEntity {
+        val original = requireNotNull(transaction(expenseId)) { "expense not found" }
+        require(original.txType == TxType.EXPENSE) { "only EXPENSE rows can convert to EMI" }
+        require(original.emiPlanId == null) { "already linked to an EMI plan" }
+        val account = requireNotNull(account(original.accountId)) { "source account not found" }
+        require(account.type in TxType.EMI_PAYMENT.accounts) { "EMI requires BANK_UPI or CREDIT_CARD" }
+        require(plan.sourceAccountId == original.accountId && plan.currency == original.currency) {
+            "EMI plan must match original account and currency"
+        }
+        val finalPlan = if (plan.principalMinor > 0L) plan else plan.copy(principalMinor = original.amountMinor)
+        deleteTransaction(expenseId)
+        insertEmiPlans(listOf(finalPlan))
+        return original
+    }
+
     /** What each account's transactions add up to, per currency, without its opening balance. */
     @Query(SUMS)
     abstract suspend fun accountSums(): List<AccountSum>
@@ -216,6 +265,9 @@ abstract class ExpenseDao {
     @Query("SELECT * FROM category ORDER BY sort, id")
     abstract suspend fun allCategories(): List<Category>
 
+    @Query("SELECT * FROM category WHERE kind = :kind OR kind = 'BOTH' ORDER BY sort, id")
+    abstract fun categoriesOfKind(kind: String): Flow<List<Category>>
+
     @Insert(onConflict = OnConflictStrategy.NONE)
     abstract suspend fun insertCategory(category: Category): Long
 
@@ -227,10 +279,66 @@ abstract class ExpenseDao {
 
     /** Adds the person's own category [id] at the end; saved again, it only takes the new name and icon. */
     @Transaction
-    open suspend fun saveOwnCategory(id: Long, name: String, icon: String) {
+    open suspend fun saveOwnCategory(id: Long, name: String, icon: String) =
+        saveOwnCategory(id, name, icon, CategoryKind.EXPENSE, 0)
+
+    /** Adds or updates a custom category with explicit [kind] (`EXPENSE | INCOME | BOTH`) and chart [colorIndex] (`0..11`). */
+    @Transaction
+    open suspend fun saveOwnCategory(id: Long, name: String, icon: String, kind: String, colorIndex: Int) {
+        require(kind in CategoryKind.ALL) { "invalid category kind: $kind" }
+        require(colorIndex in 0 until DefaultCategories.COLOR_COUNT) { "colorIndex out of range: $colorIndex" }
         val there = category(id)
-        if (there != null) updateCategory(there.copy(name = name, icon = icon))
-        else insertCategory(Category(id = id, builtinKey = null, name = name, icon = icon, sort = maxSort() + 1))
+        if (there != null) updateCategory(there.copy(name = name, icon = icon, kind = kind, colorIndex = colorIndex))
+        else insertCategory(Category(id = id, builtinKey = null, name = name, icon = icon, sort = maxSort() + 1, kind = kind, colorIndex = colorIndex))
+    }
+
+    // ---- Friend groups (Spec 94 §2 & §3) ----
+
+    @Query("SELECT * FROM friend_groups ORDER BY name, id")
+    abstract fun friendGroups(): Flow<List<FriendGroupEntity>>
+
+    @Query("SELECT * FROM friend_groups ORDER BY name, id")
+    abstract suspend fun allFriendGroups(): List<FriendGroupEntity>
+
+    @Query("SELECT * FROM friend_group_members ORDER BY group_id, person_account_id")
+    abstract fun friendGroupMembers(): Flow<List<FriendGroupMemberEntity>>
+
+    @Query("SELECT * FROM friend_group_members ORDER BY group_id, person_account_id")
+    abstract suspend fun allFriendGroupMembers(): List<FriendGroupMemberEntity>
+
+    @Query("SELECT * FROM friend_group_members WHERE group_id = :groupId ORDER BY person_account_id")
+    abstract suspend fun membersOfGroup(groupId: String): List<FriendGroupMemberEntity>
+
+    @Insert(onConflict = OnConflictStrategy.NONE)
+    protected abstract suspend fun insertFriendGroups(groups: List<FriendGroupEntity>)
+
+    @Update
+    protected abstract suspend fun updateFriendGroup(group: FriendGroupEntity): Int
+
+    @Insert(onConflict = OnConflictStrategy.NONE)
+    protected abstract suspend fun insertFriendGroupMembers(members: List<FriendGroupMemberEntity>)
+
+    @Query("DELETE FROM friend_group_members WHERE group_id = :groupId")
+    protected abstract suspend fun deleteMembersOfGroup(groupId: String)
+
+    @Query("DELETE FROM friend_groups WHERE id = :groupId")
+    abstract suspend fun deleteFriendGroup(groupId: String)
+
+    @Query("DELETE FROM friend_group_members")
+    protected abstract suspend fun deleteAllFriendGroupMembers()
+
+    @Query("DELETE FROM friend_groups")
+    protected abstract suspend fun deleteAllFriendGroups()
+
+    @Transaction
+    open suspend fun saveFriendGroup(group: FriendGroupEntity, memberAccountIds: List<String>) {
+        require(group.id.isNotBlank() && group.name.isNotBlank()) { "group id and name required" }
+        val unique = memberAccountIds.distinct()
+        if (updateFriendGroup(group) == 0) insertFriendGroups(listOf(group))
+        deleteMembersOfGroup(group.id)
+        if (unique.isNotEmpty()) {
+            insertFriendGroupMembers(unique.map { FriendGroupMemberEntity(group.id, it) })
+        }
     }
 
     @Query("SELECT COALESCE(MAX(sort), -1) FROM category")
@@ -402,6 +510,8 @@ abstract class ExpenseDao {
         cards: List<CreditCardMetaEntity> = emptyList(),
         emiPlans: List<EmiPlanEntity> = emptyList(),
         syncIds: List<SyncIdEntity> = emptyList(),
+        friendGroups: List<FriendGroupEntity> = emptyList(),
+        friendGroupMembers: List<FriendGroupMemberEntity> = emptyList(),
     ) {
         // Every record is replaced, so its id comes from the file; a row the file has none for gets a new one.
         deleteAllSyncIds()
@@ -409,6 +519,8 @@ abstract class ExpenseDao {
         deleteAllBudgets()
         deleteAllTransactions()
         deleteAllEmiPlans()
+        deleteAllFriendGroupMembers()
+        deleteAllFriendGroups()
         deleteAllAccounts()
         deleteAllCategories()
         insertCategories(categories)
@@ -418,6 +530,8 @@ abstract class ExpenseDao {
         insertTransactions(transactions)
         insertBudgets(budgets)
         insertRules(rules)
+        if (friendGroups.isNotEmpty()) insertFriendGroups(friendGroups)
+        if (friendGroupMembers.isNotEmpty()) insertFriendGroupMembers(friendGroupMembers)
         syncIds.forEach { setSyncId(it.kind, it.localId, it.syncId) }
     }
 
@@ -456,6 +570,8 @@ abstract class ExpenseDao {
         insertAccounts(result.accounts)
         insertCards(result.cards)
         insertTransactions(result.transactions)
+        if (result.friendGroups.isNotEmpty()) insertFriendGroups(result.friendGroups)
+        if (result.friendGroupMembers.isNotEmpty()) insertFriendGroupMembers(result.friendGroupMembers)
         result.syncIds.forEach { setSyncId(it.kind, it.localId, it.syncId) }
         return result
     }

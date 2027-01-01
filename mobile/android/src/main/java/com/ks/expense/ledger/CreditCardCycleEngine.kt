@@ -63,7 +63,8 @@ data class RefundAnswers(val onLastBill: Long, val onNextBill: Long) {
 
 /** Statement and due dates, and what is owed on a card (specs/plan-v2.md section 3). Whole numbers only. */
 object CreditCardCycleEngine {
-    private val CHARGES = setOf(TxType.EXPENSE, TxType.EMI_PAYMENT)
+    // IOU_LENT on a card (e.g. paying a friend's split share) is a real card charge even though spendEffect == 0.
+    private val CHARGES = setOf(TxType.EXPENSE, TxType.EMI_PAYMENT, TxType.IOU_LENT)
 
     /**
      * A refund belongs to the statement its date falls in, like a charge, so one after the last statement does not
