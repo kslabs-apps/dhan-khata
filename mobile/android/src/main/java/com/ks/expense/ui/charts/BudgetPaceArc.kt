@@ -20,11 +20,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.ks.expense.R
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -56,16 +58,18 @@ fun BudgetPaceArc(
         PaceLevel.OVER_PACE, PaceLevel.OVER_BUDGET -> palette.spend
     }
     val statusLabel = when (status.level) {
-        PaceLevel.ON_TRACK -> "On track"
-        PaceLevel.CAUTION -> "Watch pace"
-        PaceLevel.OVER_PACE -> "Ahead of pace"
-        PaceLevel.OVER_BUDGET -> "Over budget"
+        PaceLevel.ON_TRACK -> stringResource(R.string.insights_chart_pace_on_track)
+        PaceLevel.CAUTION -> stringResource(R.string.insights_chart_pace_watch)
+        PaceLevel.OVER_PACE -> stringResource(R.string.insights_chart_pace_ahead)
+        PaceLevel.OVER_BUDGET -> stringResource(R.string.insights_chart_pace_over)
     }
 
     val accessibilityText = if (model.budgetMinor <= 0L) {
         "$title. $noBudgetText"
+    } else if (status.level == PaceLevel.OVER_BUDGET) {
+        stringResource(R.string.insights_chart_budget_pace_over_a11y, spentFormatted, budgetFormatted, status.percentSpent)
     } else {
-        ChartMath.Semantics.budgetPace(status, spentFormatted, budgetFormatted, safeDailyFormatted)
+        stringResource(R.string.insights_chart_budget_pace_a11y, spentFormatted, budgetFormatted, status.percentSpent, safeDailyFormatted)
     }
 
     ChartCard(
@@ -189,16 +193,16 @@ fun BudgetPaceArc(
         ) {
             Text(
                 text = if (status.level == PaceLevel.OVER_BUDGET) {
-                    "Over by $overFormatted"
+                    stringResource(R.string.insights_chart_over_by, overFormatted)
                 } else {
-                    "Safe pace: $safeDailyFormatted / day"
+                    stringResource(R.string.insights_chart_safe_pace, safeDailyFormatted)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (status.level == PaceLevel.OVER_BUDGET) palette.spend else palette.onSurface,
             )
             Text(
-                text = "${status.daysRemaining}d left",
+                text = stringResource(R.string.insights_chart_days_left, status.daysRemaining),
                 style = MaterialTheme.typography.labelMedium,
                 color = palette.onSurfaceMuted,
             )

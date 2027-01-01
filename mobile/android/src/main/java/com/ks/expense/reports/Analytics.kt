@@ -218,6 +218,9 @@ object Analytics {
         categories: List<Category>,
         currency: String = Money.DEFAULT_CURRENCY,
         categoryLabel: (Category) -> String = { it.name ?: it.builtinKey ?: "Category" },
+        emiOtherLabel: String = "EMI / Other",
+        otherLabel: String = "Other",
+        otherGroupLabel: (Int) -> String = { count -> "$otherLabel ($count)" },
     ): List<DonutSliceData> {
         val byId = categories.associateBy { it.id }
         val spendByCat = entries
@@ -240,7 +243,7 @@ object Analytics {
                 val cat = catId?.let(byId::get)
                 kept += DonutSliceData(
                     categoryId = catId,
-                    label = cat?.let(categoryLabel) ?: "EMI / Other",
+                    label = cat?.let(categoryLabel) ?: emiOtherLabel,
                     colorIndex = (cat?.colorIndex ?: OTHER_COLOR_INDEX).coerceIn(0, 11),
                     amountMinor = amount,
                     percentBps = bps,
@@ -251,7 +254,7 @@ object Analytics {
         if (otherAmount > 0L) {
             kept += DonutSliceData(
                 categoryId = null,
-                label = if (otherCount > 1) "Other ($otherCount)" else "Other",
+                label = if (otherCount > 1) otherGroupLabel(otherCount) else otherLabel,
                 colorIndex = OTHER_COLOR_INDEX,
                 amountMinor = otherAmount,
                 percentBps = bpsOf(otherAmount, total),

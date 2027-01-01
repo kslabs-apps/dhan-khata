@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -43,6 +44,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.ks.expense.R
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
@@ -160,25 +163,31 @@ fun MonthlyStackedBarChart(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = (if (referenceIsBudget) "Budget" else "Avg spend") + ": " +
+                    text = stringResource(if (referenceIsBudget) R.string.insights_chart_budget else R.string.insights_chart_avg_spend) + ": " +
                         compactAmount(referenceLineMinor, currency, locale),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (referenceIsBudget) palette.warning else palette.onSurfaceMuted,
                 )
                 Text(
-                    text = "Max: ${compactAmount(maxBarMinor, currency, locale)}",
+                    text = "${stringResource(R.string.insights_chart_max)}: ${compactAmount(maxBarMinor, currency, locale)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.onSurfaceMuted,
                 )
             }
         }
 
+        val monthlySummaryDescription = stringResource(
+            R.string.insights_chart_monthly_summary_a11y,
+            title,
+            points.size,
+            if (mode == MonthlyChartMode.STACKED_CATEGORIES) stackedLabel else dualLabel,
+        )
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(176.dp)
                 .semantics {
-                    contentDescription = "$title, ${points.size} months, mode ${if (mode == MonthlyChartMode.STACKED_CATEGORIES) stackedLabel else dualLabel}"
+                    contentDescription = monthlySummaryDescription
                 }
                 .pointerInput(points, selectedIndex) {
                     if (points.isEmpty()) return@pointerInput
@@ -365,7 +374,7 @@ fun MonthlyStackedBarChart(
                             )
                             val net = point.incomeMinor - point.spendMinor
                             Text(
-                                "Net: ${formatChartMoney(net, currency, locale)}",
+                                "${stringResource(R.string.insights_chart_net)}: ${formatChartMoney(net, currency, locale)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 color = palette.net,

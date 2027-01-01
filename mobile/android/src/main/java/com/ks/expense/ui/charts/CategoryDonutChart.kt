@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ks.expense.R
 import java.util.Locale
 
 /**
@@ -86,7 +88,7 @@ fun CategoryDonutChart(
     val chartDescription = if (segments.isEmpty()) {
         "$title. $emptyText"
     } else {
-        ChartMath.Semantics.donutSummary(totalFormatted, segments.size, deltaPercent)
+        stringResource(R.string.insights_chart_donut_summary_a11y, totalFormatted, segments.size)
     }
 
     ChartCard(
@@ -205,7 +207,7 @@ fun CategoryDonutChart(
                     )
                 } else {
                     Text(
-                        text = if (segments.isEmpty()) "0" else "Total",
+                        text = if (segments.isEmpty()) "0" else stringResource(R.string.insights_chart_total),
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.onSurfaceMuted,
                     )
@@ -235,10 +237,11 @@ fun CategoryDonutChart(
                     val isSelected = seg.slice.id == activeId
                     val amountText = formatChartMoney(seg.slice.amountMinor, currency, locale)
                     val color = palette.category(seg.slice.colorIndex)
-                    val rowDescription = ChartMath.Semantics.donutSlice(
-                        label = seg.slice.label,
-                        amountFormatted = amountText,
-                        percent = seg.percentRounded,
+                    val rowDescription = stringResource(
+                        R.string.insights_chart_donut_slice_a11y,
+                        seg.slice.label,
+                        amountText,
+                        seg.percentRounded,
                     )
                     Row(
                         modifier = Modifier
