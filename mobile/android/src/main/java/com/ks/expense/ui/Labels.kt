@@ -23,6 +23,11 @@ fun Resources.categoryLabel(category: Category): String =
             "bills" -> R.string.category_bills
             "health" -> R.string.category_health
             "entertainment" -> R.string.category_entertainment
+            "salary" -> R.string.category_salary
+            "freelance" -> R.string.category_freelance
+            "interest" -> R.string.category_interest
+            "gift" -> R.string.category_gift
+            "other_income" -> R.string.category_other_income
             else -> R.string.category_other
         },
     )

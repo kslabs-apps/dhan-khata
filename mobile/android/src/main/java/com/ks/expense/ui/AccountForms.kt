@@ -84,7 +84,7 @@ fun BankForm(
     }
 }
 
-/** A credit card with its opening balance, bill date and due date. */
+/** A credit card with its opening balance, bill date, due date, and optional linked repayment bank account. */
 @Composable
 fun CardForm(
     existing: AccountEntity?,
@@ -92,11 +92,13 @@ fun CardForm(
     used: Boolean,
     defaultCurrency: String,
     actions: AccountActions,
+    bankAccounts: List<AccountEntity> = emptyList(),
     onSave: suspend (AccountEntity, CreditCardMetaEntity) -> Boolean,
 ) {
     val newId = rememberNewId()
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var currency by rememberSaveable { mutableStateOf(existing?.currency ?: defaultCurrency) }
+    var repaymentBankId by rememberSaveable { mutableStateOf(existing?.repaymentBankId) }
     // Stored below zero while money is owed, typed as what is owed.
     var owed by rememberSaveable { mutableStateOf(existing?.openingBalanceMinor?.takeIf { it != 0L }?.let { Money.toInput(-it, currency) }.orEmpty()) }
     var limit by rememberSaveable { mutableStateOf(meta?.creditLimitMinor?.takeIf { it > 0 }?.let { Money.toInput(it, currency) }.orEmpty()) }
@@ -104,12 +106,22 @@ fun CardForm(
     var dueDay by rememberSaveable { mutableStateOf(meta?.dueDay ?: 20) }
     val owedMinor = Money.parseSigned(owed, currency)
     val limitMinor = if (limit.isBlank()) 0L else Money.parse(limit, currency)
+    val eligibleBanks = bankAccounts.filter {
+        (it.type == AccountType.BANK_UPI || it.type == AccountType.CASH) &&
+            (!it.isArchived || it.id == existing?.repaymentBankId)
+    }
     Form(
         title = existing?.name ?: stringResource(R.string.accounts_add_card),
         canSave = name.isNotBlank() && owedMinor != null && limitMinor != null,
         onSave = {
             val account = (existing ?: newAccount(newId))
-                .copy(name = name.trim(), type = AccountType.CREDIT_CARD, currency = currency, openingBalanceMinor = -owedMinor!!)
+                .copy(
+                    name = name.trim(),
+                    type = AccountType.CREDIT_CARD,
+                    currency = currency,
+                    openingBalanceMinor = -owedMinor!!,
+                    repaymentBankId = repaymentBankId?.takeIf { id -> eligibleBanks.any { it.id == id } },
+                )
             onSave(account, CreditCardMetaEntity(account.id, limitMinor!!, billDay, dueDay))
         },
     ) {
@@ -118,6 +130,16 @@ fun CardForm(
             DayChip(stringResource(R.string.card_bill_day, billDay.toString()), "bill-day") { billDay = it }
             DayChip(stringResource(R.string.card_due_day, dueDay.toString()), "due-day") { dueDay = it }
             if (!used) CurrencyChip(currency) { currency = it }
+            if (eligibleBanks.isNotEmpty()) {
+                val chosenBank = eligibleBanks.firstOrNull { it.id == repaymentBankId }
+                val bankLabel = chosenBank?.let { accountLabel(it) } ?: stringResource(R.string.cover_no_bank)
+                PickChip(
+                    label = stringResource(R.string.cover_repayment_bank, bankLabel),
+                    options = listOf<AccountEntity?>(null) + eligibleBanks,
+                    name = { it?.let { acc -> accountLabel(acc) } ?: stringResource(R.string.cover_no_bank) },
+                    onPick = { repaymentBankId = it?.id },
+                )
+            }
         }
         if (maxOf(billDay, dueDay) > 28) Quiet(stringResource(R.string.card_day_hint))
         AmountField(
@@ -129,12 +151,13 @@ fun CardForm(
     }
 }
 
-/** Someone who borrows or lends, with what was open before. */
+/** Someone who borrows or lends, with optional Side Note, Phone/UPI ID, and what was open before. */
 @Composable
 fun PersonForm(existing: AccountEntity?, used: Boolean, defaultCurrency: String, actions: AccountActions, onSave: suspend (AccountEntity) -> Boolean) {
     val newId = rememberNewId()
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var note by rememberSaveable { mutableStateOf(existing?.contactNote.orEmpty()) }
+    var phone by rememberSaveable { mutableStateOf(existing?.phone.orEmpty()) }
     var currency by rememberSaveable { mutableStateOf(existing?.currency ?: defaultCurrency) }
     val opening = existing?.openingBalanceMinor ?: 0
     // +1: they owe, -1: the user owes, 0: nothing.
@@ -150,14 +173,16 @@ fun PersonForm(existing: AccountEntity?, used: Boolean, defaultCurrency: String,
                     name = name.trim(),
                     type = AccountType.PERSON_IOU,
                     currency = currency,
-                    contactNote = note.trim().ifEmpty { null },
+                    contactNote = AccountEntity.sanitizeContactNote(note),
+                    phone = phone.trim().ifEmpty { null },
                     openingBalanceMinor = side * beforeMinor!!,
                 ),
             )
         },
     ) {
         TextLine(name, { name = it }, stringResource(R.string.account_name), Modifier.testTag("name"))
-        TextLine(note, { note = it }, stringResource(R.string.people_note), limit = 200)
+        TextLine(note, { note = it }, stringResource(R.string.people_side_note_label), limit = AccountEntity.MAX_CONTACT_NOTE)
+        TextLine(phone, { phone = it }, stringResource(R.string.people_phone_upi), limit = 80)
         Text(stringResource(R.string.people_before))
         Chips {
             listOf(0 to R.string.people_before_none, 1 to R.string.people_before_they, -1 to R.string.people_before_me).forEach { (value, label) ->

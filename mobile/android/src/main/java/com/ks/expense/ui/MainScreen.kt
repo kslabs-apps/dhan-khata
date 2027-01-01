@@ -1,9 +1,11 @@
 package com.ks.expense.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -47,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ks.expense.R
+import com.ks.expense.accounts.BankCardCover
 import com.ks.expense.accounts.DueItem
 import com.ks.expense.accounts.DueKind
 import com.ks.expense.accounts.Overview
@@ -56,25 +59,32 @@ import com.ks.expense.data.Category
 import com.ks.expense.data.CreditCardMetaEntity
 import com.ks.expense.data.DefaultAccount
 import com.ks.expense.data.ExpenseStore
+import com.ks.expense.data.FriendGroupEntity
 import com.ks.expense.data.TransactionEntity
+import com.ks.expense.data.TransactionRepository
 import com.ks.expense.ledger.AccountType
+import com.ks.expense.ledger.Ledger
+import com.ks.expense.ledger.SplitEngine
+import com.ks.expense.ledger.SplitMode
+import com.ks.expense.ledger.SplitParticipant
 import com.ks.expense.ledger.TxType
 import com.ks.expense.lock.AppLock
+import com.ks.expense.lock.LockPage
+import com.ks.expense.lock.LockSettingsPage
+import com.ks.expense.lock.RecoveryNoticeCard
 import com.ks.expense.reminders.rememberReminderSwitch
+import com.ks.expense.reports.Analytics
 import com.ks.expense.reports.Insights
 import com.ks.expense.reports.Months
 import com.ks.expense.reports.Period
+import com.ks.expense.reports.PeriodFilter
 import com.ks.expense.settings.SettingsScreen
+import com.ks.expense.voice.ParsedVoiceDraft
 import kotlinx.coroutines.launch
 import java.io.Serializable
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import com.ks.expense.lock.LockPage
-import com.ks.expense.lock.LockSettingsPage
-import com.ks.expense.lock.RecoveryNoticeCard
 
 /** The five places of the bottom bar. */
 enum class Tab(val label: Int) {
@@ -100,6 +110,7 @@ private sealed interface Sheet : Serializable {
     data class Account(val id: String?, val type: AccountType) : Sheet
     data class Emi(val id: String?) : Sheet
     data class PayEmi(val id: String, val closing: Boolean) : Sheet
+    data class Voice(val unused: Int = 0) : Sheet
 }
 
 /** Something to delete, waiting for a yes. */
@@ -139,6 +150,10 @@ fun MainScreen(
     val overview by remember(today) { store.overview(today) }.collectAsState(initial = null)
     val categories by remember { store.dao.categories() }.collectAsState(initial = emptyList())
     val budgets by remember { store.dao.budgets() }.collectAsState(initial = emptyList())
+    val friendGroups by remember { store.dao.friendGroups() }.collectAsState(initial = emptyList())
+    val friendGroupMembers by remember { store.dao.friendGroupMembers() }.collectAsState(initial = emptyList())
+    val allTx by remember { store.dao.between(0L, Long.MAX_VALUE) }.collectAsState(initial = emptyList())
+    val dueDates = remember(allTx) { PersonLedger.earliestDueDates(allTx) }
     val defaultCurrency by store.settings.defaultCurrency.collectAsState()
     val remindersOn by store.settings.reminders.collectAsState()
     val switchReminders = rememberReminderSwitch()
@@ -146,6 +161,11 @@ fun MainScreen(
     val emiAccounts = overview?.emiAccounts.orEmpty()
     val billDays = overview?.cards.orEmpty().associate { it.account.id to it.meta.statementDay }
     val names = Names(all.associateBy { it.id }, categories.associateBy { it.id })
+
+    val locale = appLocale()
+    val cardCover = remember(overview, defaultCurrency, locale) {
+        overview?.let { BankCardCover.summarize(it, defaultCurrency, locale) }
+    }
 
     LaunchedEffect(openAdd) {
         if (openAdd) {
@@ -166,6 +186,31 @@ fun MainScreen(
 
     val openEntry = { entry: TransactionEntity -> sheet = Sheet.Edit(entry.id) }
     val quickAdd = { sheet = Sheet.Add(EntryStart(quickTypes(all))) }
+
+    // Inline friend creation shared across PeopleScreen, SplitSheet, and VoiceReadySheet.
+    suspend fun createPersonInline(name: String, phone: String?, sideNote: String?): AccountEntity? {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return null
+        val entity = AccountEntity(
+            id = TransactionRepository.newId(),
+            name = cleanName,
+            type = AccountType.PERSON_IOU,
+            currency = defaultCurrency,
+            contactNote = AccountEntity.sanitizeContactNote(sideNote),
+            phone = phone?.trim()?.ifEmpty { null },
+            createdAtEpochMs = System.currentTimeMillis(),
+        )
+        return if (store.write { store.dao.saveAccount(entity) }) entity else null
+    }
+
+    suspend fun createCategoryInline(name: String, icon: String, kind: String, colorIndex: Int): Category? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return null
+        val id = TransactionRepository.numberOf(TransactionRepository.newId())
+        val saved = store.write { store.dao.saveOwnCategory(id, clean, icon, kind, colorIndex) }
+        return if (saved) Category(id = id, builtinKey = null, name = clean, icon = icon, sort = categories.size, kind = kind, colorIndex = colorIndex) else null
+    }
+
     // "Switch off" in the line about the phone's lock on Home.
     var recoveryOff by remember { mutableStateOf(false) }
     if (recoveryOff) {
@@ -175,7 +220,6 @@ fun MainScreen(
         })
         return
     }
-    // Each place keeps how far it was scrolled while another one is open.
     val places = rememberSaveableStateHolder()
     val page = pages.lastOrNull()
     places.SaveableStateProvider(page ?: tab) {
@@ -188,12 +232,21 @@ fun MainScreen(
                 val account = view?.account ?: card?.account
                 val entries by remember(page.id) { store.dao.ofAccount(page.id) }.collectAsState(initial = null)
                 val days = remember(entries, defaultCurrency) { entries?.let { Months.days(it, zone, defaultCurrency) } }
+                val coverRow = card?.let { c -> cardCover?.cardCovers?.firstOrNull { it.cardAccountId == c.account.id } }
                 DetailFrame(
                     title = account?.let { accountLabel(it) }.orEmpty(),
                     snackbar = snackbar,
                     onBack = ::back,
                     onEdit = { account?.let { sheet = Sheet.Account(it.id, it.type) } },
-                ) { AccountDetail(view, card, days, names, today, it, onRecord = { start -> sheet = Sheet.Add(start) }, onOpen = openEntry) }
+                ) {
+                    AccountDetail(
+                        view, card, days, names, today, it,
+                        onRecord = { start -> sheet = Sheet.Add(start) },
+                        onOpen = openEntry,
+                        coverRow = coverRow,
+                        onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
+                    )
+                }
             }
             is Page.Emi -> {
                 val emi = overview?.emis?.firstOrNull { it.plan.id == page.id }
@@ -218,24 +271,96 @@ fun MainScreen(
                 onAdd = quickAdd,
                 onSearch = { open(Page.Search()) },
                 onSettings = { open(Page.Settings()) },
-            ) { padding ->
+                onVoice = { sheet = Sheet.Voice() },
+                content = { padding ->
                 val o = overview
                 when (tab) {
                     Tab.HOME -> Column(Modifier.padding(top = padding.calculateTopPadding())) {
                         RecoveryNoticeCard(lock, onSwitchOff = { recoveryOff = true })
                         val sides = LocalLayoutDirection.current
                         HomeTab(
-                            store, zone, today, o, names, budgets.firstOrNull { it.categoryId == null }, defaultCurrency, remindersOn,
-                            PaddingValues(padding.calculateStartPadding(sides), 0.dp, padding.calculateEndPadding(sides), padding.calculateBottomPadding()),
+                            store = store,
+                            zone = zone,
+                            today = today,
+                            overview = o,
+                            names = names,
+                            budget = budgets.firstOrNull { it.categoryId == null },
+                            defaultCurrency = defaultCurrency,
+                            remindersOn = remindersOn,
+                            allTransactions = allTx,
+                            categories = categories,
+                            padding = PaddingValues(padding.calculateStartPadding(sides), 0.dp, padding.calculateEndPadding(sides), padding.calculateBottomPadding()),
                             onBudget = { budgetTarget = OVERALL },
                             onDue = { open(if (it.kind == DueKind.CARD) Page.Account(it.id) else Page.Emi(it.id)) },
                             onRemind = { switchReminders(true) },
                             onOpen = openEntry,
+                            onVoiceClick = { sheet = Sheet.Voice() },
+                            onSplitClick = { sheet = Sheet.Add(EntryStart(listOf(TxType.EXPENSE))) },
+                            onAddClick = quickAdd,
                         )
                     }
-                    Tab.INSIGHTS -> InsightsTab(store, zone, today, budgets, names.categories, defaultCurrency, padding) { budgetTarget = it.id }
+                    Tab.INSIGHTS -> InsightsTab(
+                        store = store,
+                        zone = zone,
+                        today = today,
+                        budgets = budgets,
+                        categories = names.categories,
+                        allTransactions = allTx,
+                        defaultCurrency = defaultCurrency,
+                        padding = padding,
+                        onBudget = { budgetTarget = it.id },
+                    )
                     Tab.PEOPLE -> if (o != null) {
-                        PeopleScreen(o, defaultCurrency, padding, { open(Page.Account(it)) }) { sheet = Sheet.Account(null, AccountType.PERSON_IOU) }
+                        PeopleScreen(
+                            overview = o,
+                            defaultCurrency = defaultCurrency,
+                            padding = padding,
+                            onOpen = { open(Page.Account(it)) },
+                            onAdd = { sheet = Sheet.Account(null, AccountType.PERSON_IOU) },
+                            friendGroups = friendGroups,
+                            friendGroupMembers = friendGroupMembers,
+                            dueDates = dueDates,
+                            onInlineAddPerson = { name, phone, note -> createPersonInline(name, phone, note) },
+                            onImportContacts = { choices ->
+                                val now = System.currentTimeMillis()
+                                val existingLower = o.people.map { it.account.name.lowercase() }.toSet()
+                                val ok = store.write {
+                                    choices.forEach { c ->
+                                        if (c.name.lowercase() !in existingLower) {
+                                            store.dao.saveAccount(
+                                                AccountEntity(
+                                                    id = TransactionRepository.newId(),
+                                                    name = c.name.trim(),
+                                                    type = AccountType.PERSON_IOU,
+                                                    currency = defaultCurrency,
+                                                    contactNote = c.note,
+                                                    phone = c.phone?.trim()?.ifEmpty { null },
+                                                    createdAtEpochMs = now,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (ok) {
+                                    scope.launch {
+                                        snackbar.showSnackbar(resources.getString(R.string.people_imported_count, choices.size.toString()))
+                                    }
+                                }
+                            },
+                            onSaveFriendGroup = { id, name, icon, memberIds ->
+                                val group = FriendGroupEntity(
+                                    id = id ?: TransactionRepository.newId(),
+                                    name = name.trim(),
+                                    icon = icon,
+                                    createdAtEpochMs = System.currentTimeMillis(),
+                                )
+                                store.write { store.dao.saveFriendGroup(group, memberIds) }
+                            },
+                            onDeleteFriendGroup = { id ->
+                                store.write { store.dao.deleteFriendGroup(id) }
+                            },
+                            onBeforeSystemPicker = lock::expectPicker,
+                        )
                     }
                     Tab.ACCOUNTS -> if (o != null) {
                         AccountsScreen(o, defaultCurrency, today, padding, { open(Page.Account(it)) }) { sheet = Sheet.Account(null, it) }
@@ -245,33 +370,101 @@ fun MainScreen(
                         EmisScreen(o, canAdd, today, padding, { open(Page.Emi(it)) }, { sheet = Sheet.Emi(null) }) { tab = Tab.ACCOUNTS }
                     }
                 }
-            }
+            })
         }
     }
 
     val close = { sheet = null }
-    /** What a form writes. The form closes when it worked; otherwise it stays with what was typed. */
     suspend fun save(write: suspend () -> Unit): Boolean = store.write(write).also { if (it) close() }
-    /** Any other write; says so when it did not work. */
     fun change(write: suspend () -> Unit) {
         scope.launch { if (!store.write(write)) snackbar.showSnackbar(resources.getString(R.string.save_failed)) }
     }
     when (val s = sheet) {
         null -> Unit
+        is Sheet.Voice -> FormSheet(close) {
+            VoiceReadySheet(
+                categories = categories,
+                accounts = all,
+                defaultCurrency = defaultCurrency,
+                onInlineAddPerson = { name, note -> createPersonInline(name, null, note) },
+                onSaveDirect = { draft, _ ->
+                    saveVoiceDraft(store, draft, all, zone).also { ok ->
+                        if (ok) close()
+                    }
+                },
+                onEditInForm = { draft ->
+                    val splitDraft = if (draft.splitParticipants.isNotEmpty() && draft.splitMode == SplitMode.EQUAL) {
+                        SplitDraft(
+                            mode = SplitMode.EQUAL,
+                            includeMe = draft.splitWithMe,
+                            participantIds = ArrayList(draft.splitParticipants),
+                        )
+                    } else null
+                    sheet = Sheet.Add(
+                        EntryStart(
+                            types = listOf(draft.txType),
+                            accountId = draft.accountId,
+                            amountMinor = draft.amountMinor,
+                            currency = draft.currency,
+                            categoryId = draft.categoryId,
+                            targetAccountId = draft.targetAccountId,
+                            note = draft.note,
+                            splitDraft = splitDraft,
+                        ),
+                    )
+                },
+                onDismiss = close,
+            )
+        }
         is Sheet.Add -> FormSheet(close) {
-            EntryForm(null, s.start, all, categories, defaultCurrency, sameDay = { id, day, amount, currency, account, note ->
-                store.dao.sameDay(id, day, amount, currency, account, note) > 0
-            }, onSave = { entry, repeat ->
-                save { store.save(entry, repeat, zone) }
-            }, emiAccounts = emiAccounts, billDays = billDays)
+            EntryForm(
+                existing = null,
+                start = s.start,
+                accounts = all,
+                categories = categories,
+                defaultCurrency = defaultCurrency,
+                sameDay = { id, day, amount, currency, account, note ->
+                    store.dao.sameDay(id, day, amount, currency, account, note) > 0
+                },
+                onSave = { entry, repeat -> save { store.save(entry, repeat, zone) } },
+                emiAccounts = emiAccounts,
+                billDays = billDays,
+                friendGroups = friendGroups,
+                friendGroupMembers = friendGroupMembers,
+                onAddCategory = ::createCategoryInline,
+                onInlineAddPerson = { name, note -> createPersonInline(name, null, note) },
+                onSaveSplit = { groupId, entries -> save { store.ledger.saveSplit(groupId, entries) } },
+            )
         }
         is Sheet.Edit -> {
             val entry by produceState<TransactionEntity?>(null, s.entryId) { value = store.dao.transaction(s.entryId) ?: run { close(); null } }
             entry?.takeIf { it.id == s.entryId }?.let { existing ->
                 FormSheet(close) {
-                    EntryForm(existing, EntryStart(listOf(existing.txType)), all, categories, defaultCurrency, onSave = { changed, _ ->
-                        save { store.save(changed, null, zone) }
-                    }, onDelete = { asked = Asked.ENTRY }, billDays = billDays)
+                    EntryForm(
+                        existing = existing,
+                        start = EntryStart(listOf(existing.txType)),
+                        accounts = all,
+                        categories = categories,
+                        defaultCurrency = defaultCurrency,
+                        onSave = { changed, _ -> save { store.save(changed, null, zone) } },
+                        onDelete = { asked = Asked.ENTRY },
+                        billDays = billDays,
+                        onAddCategory = ::createCategoryInline,
+                        onConvertToEmi = { req ->
+                            save {
+                                store.ledger.convertExpenseToEmi(
+                                    expenseId = req.expenseId,
+                                    title = req.title,
+                                    emiAmountMinor = req.emiAmountMinor,
+                                    totalMonths = req.totalMonths,
+                                    debitDay = req.debitDay,
+                                    firstDue = req.firstDue,
+                                    paidMonths = req.paidMonths,
+                                    principalMinor = req.principalMinor,
+                                )
+                            }
+                        },
+                    )
                 }
             }
             if (asked == Asked.ENTRY) {
@@ -295,7 +488,11 @@ fun MainScreen(
                 )
             }
         }
-        is Sheet.Account -> AccountSheet(store, ::save, ::change, overview, s, defaultCurrency, close, askDelete = asked == Asked.ACCOUNT, onAsk = { asked = if (it) Asked.ACCOUNT else null }) {
+        is Sheet.Account -> AccountSheet(
+            store, ::save, ::change, overview, s, defaultCurrency, close,
+            askDelete = asked == Asked.ACCOUNT,
+            onAsk = { asked = if (it) Asked.ACCOUNT else null },
+        ) {
             close()
             asked = null
             back()
@@ -346,13 +543,61 @@ fun MainScreen(
     }
 }
 
+private suspend fun saveVoiceDraft(
+    store: ExpenseStore,
+    draft: ParsedVoiceDraft,
+    accounts: List<AccountEntity>,
+    zone: ZoneId,
+): Boolean {
+    val amount = draft.amountMinor ?: return false
+    val accId = draft.accountId ?: return false
+    val account = accounts.firstOrNull { it.id == accId } ?: return false
+    val now = System.currentTimeMillis()
+    return if (draft.txType == TxType.EXPENSE && draft.splitParticipants.isNotEmpty() && draft.categoryId != null) {
+        val participants = buildList {
+            if (draft.splitWithMe) add(SplitParticipant(null))
+            draft.splitParticipants.forEach { add(SplitParticipant(it)) }
+        }
+        val receipt = SplitEngine.buildYouPaid(
+            totalMinor = amount,
+            currency = draft.currency,
+            paidByAccountId = account.id,
+            paidByAccountType = account.type,
+            categoryId = draft.categoryId,
+            mode = draft.splitMode ?: SplitMode.EQUAL,
+            participants = participants,
+            occurredAtMs = now,
+            zone = zone,
+            note = draft.note,
+            createdAtEpochMs = now,
+        )
+        store.write { store.ledger.saveSplit(receipt.splitGroupId, receipt.entries) }
+    } else {
+        val entry = TransactionEntity(
+            id = TransactionRepository.newId(),
+            txType = draft.txType,
+            amountMinor = amount,
+            currency = draft.currency,
+            accountId = accId,
+            targetAccountId = draft.targetAccountId,
+            categoryId = draft.categoryId,
+            countsTowardSpend = draft.txType.countsTowardSpend,
+            occurredAtMs = now,
+            epochDay = 0,
+            yearMonth = "",
+            financialYear = "",
+            note = draft.note,
+            createdAtEpochMs = now,
+        )
+        store.write { store.save(entry, null, zone) }
+    }
+}
+
 /** Adds or changes a bank account, a card or a person. [onGone]: it was deleted. */
 @Composable
 private fun AccountSheet(
     store: ExpenseStore,
-    /** Writes and closes the sheet; false leaves it open, because nothing was saved. */
     save: suspend (suspend () -> Unit) -> Boolean,
-    /** Writes while the sheet closes. */
     change: (suspend () -> Unit) -> Unit,
     overview: Overview?,
     sheet: Sheet.Account,
@@ -365,7 +610,6 @@ private fun AccountSheet(
     val view = sheet.id?.let { id -> overview?.let { o -> (o.accounts + o.people).firstOrNull { it.account.id == id } } }
     val card = sheet.id?.let { id -> overview?.cards?.firstOrNull { it.account.id == id } }
     val existing = view?.account ?: card?.account
-    // How often it is used, and its currency as it is stored.
     val known by produceState<Pair<Int, String?>?>(if (sheet.id == null) 0 to null else null, sheet.id) {
         if (sheet.id != null) value = store.dao.usesOfAccount(sheet.id) to store.dao.account(sheet.id)?.currency
     }
@@ -390,7 +634,11 @@ private fun AccountSheet(
     FormSheet(close) {
         val saveAccount: suspend (AccountEntity, CreditCardMetaEntity?) -> Boolean = { account, meta -> save { store.dao.saveAccount(account, meta) } }
         when (sheet.type) {
-            AccountType.CREDIT_CARD -> CardForm(existing, card?.meta, used, defaultCurrency, actions, saveAccount)
+            AccountType.CREDIT_CARD -> CardForm(
+                existing, card?.meta, used, defaultCurrency, actions,
+                bankAccounts = overview?.accounts?.map { it.account }.orEmpty(),
+                onSave = saveAccount,
+            )
             AccountType.PERSON_IOU -> PersonForm(existing, used, defaultCurrency, actions) { saveAccount(it, null) }
             else -> BankForm(existing, view?.balanceMinor ?: 0, used, defaultCurrency, actions, storedCurrency) { saveAccount(it, null) }
         }
@@ -418,25 +666,88 @@ private fun HomeTab(
     budget: Budget?,
     defaultCurrency: String,
     remindersOn: Boolean,
+    allTransactions: List<TransactionEntity>,
+    categories: List<Category>,
     padding: PaddingValues,
     onBudget: () -> Unit,
     onDue: (DueItem) -> Unit,
     onRemind: () -> Unit,
     onOpen: (TransactionEntity) -> Unit,
+    onVoiceClick: () -> Unit,
+    onSplitClick: () -> Unit,
+    onAddClick: () -> Unit,
 ) {
-    // Null follows the calendar: on the first of the month the new month is shown.
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val now = YearMonth.from(today)
     val month = picked?.let(YearMonth::parse) ?: now
     val (from, to) = Months.range(month, zone)
     val entries by remember(from, to) { store.dao.between(from, to) }.collectAsState(initial = null)
+    val recurringRules by remember { store.dao.recurringRules() }.collectAsState(initial = emptyList())
     val summary = remember(entries, defaultCurrency) { entries?.let { Months.summarize(it, zone, defaultCurrency) } }
     val due = if (month == now) overview?.dueUpTo(today.plusDays(DUE_DAYS)).orEmpty() else emptyList()
+
+    val heroKpis = remember(allTransactions, categories, budget, today, defaultCurrency) {
+        Analytics.heroKpis(allTransactions, categories, budget, today, PeriodFilter.MONTH, zone, defaultCurrency)
+    }
+    val monthIncomeMinor = remember(entries, defaultCurrency) {
+        entries?.let { Ledger.income(it)[defaultCurrency] ?: 0L } ?: 0L
+    }
+    val monthSpendMinor = remember(entries, defaultCurrency) {
+        entries?.let { Ledger.spend(it)[defaultCurrency] ?: 0L } ?: 0L
+    }
+    val dueAutopayLabels = remember(overview, names.accounts) {
+        val map = mutableMapOf<String, String>()
+        overview?.emis?.forEach { e ->
+            names.accounts[e.plan.sourceAccountId]?.let { acc -> map[e.plan.id] = acc.name }
+        }
+        overview?.cards?.forEach { c ->
+            c.account.repaymentBankId?.let { bankId -> names.accounts[bankId] }?.let { bank ->
+                map[c.account.id] = bank.name
+            }
+        }
+        map
+    }
+    val dueLifetimeMinor = remember(recurringRules, allTransactions, overview) {
+        val byRule = Analytics.recurringLifetimeSpent(recurringRules, allTransactions)
+        val out = mutableMapOf<String, Long>()
+        overview?.emis?.forEach { e ->
+            val paid = allTransactions
+                .filter { it.emiPlanId == e.plan.id && it.currency == e.plan.currency }
+                .fold(0L) { acc, t -> Math.addExact(acc, t.amountMinor) }
+            if (paid > 0L) out[e.plan.id] = paid
+        }
+        recurringRules.forEach { r ->
+            val spent = byRule[r.id] ?: 0L
+            if (spent > 0L) out[r.id.toString()] = spent
+        }
+        out
+    }
+
     HomeScreen(
-        HomeState(month, summary, budget, defaultCurrency, due, today, remindersOn, names),
-        padding,
+        state = HomeState(
+            month = month,
+            summary = summary,
+            budget = budget,
+            defaultCurrency = defaultCurrency,
+            due = due,
+            today = today,
+            remindersOn = remindersOn,
+            names = names,
+            heroKpis = heroKpis,
+            monthIncomeMinor = monthIncomeMinor,
+            monthSpendMinor = monthSpendMinor,
+            dueAutopayLabels = dueAutopayLabels,
+            dueLifetimeMinor = dueLifetimeMinor,
+        ),
+        padding = padding,
         onMonth = { picked = it.takeIf { it != now }?.toString() },
-        onBudget, onDue, onRemind, onOpen,
+        onBudget = onBudget,
+        onDue = onDue,
+        onRemind = onRemind,
+        onOpen = onOpen,
+        onVoiceClick = onVoiceClick,
+        onSplitClick = onSplitClick,
+        onAddClick = onAddClick,
     )
 }
 
@@ -447,27 +758,91 @@ private fun InsightsTab(
     today: LocalDate,
     budgets: List<Budget>,
     categories: Map<Long, Category>,
+    allTransactions: List<TransactionEntity>,
     defaultCurrency: String,
     padding: PaddingValues,
     onBudget: (Category) -> Unit,
 ) {
+    val resources = LocalResources.current
     val now = YearMonth.from(today)
     var start by rememberSaveable { mutableStateOf(now.toString()) }
     var year by rememberSaveable { mutableStateOf(false) }
+    var filterName by rememberSaveable { mutableStateOf(PeriodFilter.MONTH.name) }
+    val periodFilter = PeriodFilter.valueOf(filterName)
     val period = Period(YearMonth.parse(start), year)
     val (from, to) = period.queryRange(zone)
     val entries by remember(from, to) { store.dao.between(from, to) }.collectAsState(initial = null)
     val insights = remember(entries, period, defaultCurrency) { entries?.let { Insights.build(period, it, zone, defaultCurrency) } }
-    // Budgets are for a month, so a year shows only what was spent.
     val monthly = if (year) emptyMap() else budgets.filter { it.categoryId != null }.associateBy { it.categoryId!! }
     val bars = remember(insights, budgets, categories) { insights?.let { barRows(it.groups, monthly, categories) }.orEmpty() }
-    InsightsScreen(period, insights, bars, now, defaultCurrency, padding, onPeriod = {
-        start = it.start.toString()
-        year = it.isYear
-    }, onBudget = onBudget)
+
+    val scopedEntries = remember(allTransactions, entries, periodFilter, zone) {
+        when (periodFilter) {
+            PeriodFilter.WEEK -> {
+                val weekStart = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                val weekEnd = weekStart.plusDays(6)
+                allTransactions.filter { Months.localDate(it.occurredAtMs, zone) in weekStart..weekEnd }
+            }
+            PeriodFilter.MONTH -> entries.orEmpty()
+            PeriodFilter.CALENDAR_YEAR -> allTransactions.filter { Months.localDate(it.occurredAtMs, zone).year == period.start.year }
+            PeriodFilter.FINANCIAL_YEAR -> entries.orEmpty()
+            PeriodFilter.ALL_YEARS -> allTransactions
+        }
+    }
+    val categoryList = remember(categories) { categories.values.toList() }
+    val donutSlices = remember(scopedEntries, categoryList, defaultCurrency, resources) {
+        Analytics.donutSlices(scopedEntries, categoryList, defaultCurrency, resources::categoryLabel)
+    }
+    val monthlyStacks = remember(allTransactions, period.start, periodFilter, defaultCurrency) {
+        Analytics.twelveMonthStacks(
+            entries = allTransactions,
+            anchor = period.start,
+            isFinancialYear = periodFilter == PeriodFilter.FINANCIAL_YEAR,
+            zone = zone,
+            currency = defaultCurrency,
+        )
+    }
+    val ticketHistogram = remember(scopedEntries, defaultCurrency) {
+        Analytics.ticketHistogram(scopedEntries, defaultCurrency)
+    }
+    val yearlyCashflow = remember(allTransactions, defaultCurrency) {
+        Analytics.multiYearCashflow(allTransactions, zone, defaultCurrency)
+    }
+    val heatmapDays = remember(allTransactions, period.start, defaultCurrency) {
+        Analytics.khataHeatmap(allTransactions, period.start, zone, defaultCurrency)
+    }
+
+    InsightsScreen(
+        period = period,
+        insights = insights,
+        bars = bars,
+        thisMonth = now,
+        defaultCurrency = defaultCurrency,
+        padding = padding,
+        onPeriod = {
+            start = it.start.toString()
+            year = it.isYear
+        },
+        onBudget = onBudget,
+        periodFilter = periodFilter,
+        donutSlices = donutSlices,
+        monthlyStacks = monthlyStacks,
+        ticketHistogram = ticketHistogram,
+        yearlyCashflow = yearlyCashflow,
+        heatmapDays = heatmapDays,
+        categories = categories,
+        today = today,
+        onPeriodFilter = { next ->
+            filterName = next.name
+            when (next) {
+                PeriodFilter.MONTH, PeriodFilter.WEEK -> year = false
+                PeriodFilter.FINANCIAL_YEAR, PeriodFilter.CALENDAR_YEAR, PeriodFilter.ALL_YEARS -> year = true
+            }
+        },
+    )
 }
 
-/** The frame of a tab: its name, search and settings, the bar with the five places, and quick add. */
+/** The frame of a tab: its name, voice, search and settings, the bar with the five places, and quick add. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TabFrame(
@@ -478,6 +853,7 @@ internal fun TabFrame(
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
+    onVoice: () -> Unit = {},
 ) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -485,6 +861,9 @@ internal fun TabFrame(
             TopAppBar(
                 title = { Text(stringResource(if (tab == Tab.HOME) R.string.app_name else tab.label)) },
                 actions = {
+                    IconButton(onClick = onVoice, modifier = Modifier.testTag("top-voice")) {
+                        Icon(painterResource(R.drawable.ic_mic), contentDescription = stringResource(R.string.voice_speak))
+                    }
                     IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.common_search)) }
                     IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.common_settings)) }
                 },
@@ -526,7 +905,6 @@ internal fun DetailFrame(title: String, snackbar: SnackbarHostState, onBack: () 
         topBar = {
             TopAppBar(
                 title = {
-                    // Two lines, also with large text, so that a full name fits on a small phone.
                     val style = MaterialTheme.typography.titleMedium
                     Text(title, style = style.copy(lineHeight = style.fontSize * 1.3f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 },
