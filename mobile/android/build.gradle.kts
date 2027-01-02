@@ -147,6 +147,7 @@ dependencies {
     implementation(libs.ks.utility)
     implementation(libs.ks.utility.applock) // the app lock; brings AndroidX Biometric
     implementation(libs.ks.utility.app.update.ui) // only its offline section: no request, no permission
+    implementation(libs.ks.utility.journal) // Spec 96 offline ledger: pure JVM, zero INTERNET
     // Only its encryption (com.ks.utility.file.crypto). The archive libraries its file viewers use stay out.
     implementation(libs.ks.file.engine.android) {
         exclude(group = "org.apache.commons", module = "commons-compress")

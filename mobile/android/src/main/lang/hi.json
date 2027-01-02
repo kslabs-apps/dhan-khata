@@ -537,5 +537,20 @@
   "csv.colCredit": "क्रेडिट / अंदर",
   "csv.colNone": "कोई नहीं",
   "csv.mapperPreview": "नमूना पंक्तियाँ",
-  "csv.mapperImport": "आगे बढ़ें"
+  "csv.mapperImport": "आगे बढ़ें",
+  "ledger.section": "फ़ीडबैक और डायग्नोस्टिक्स",
+  "ledger.noteTitle": "दिक्कत या सुझाव लिखें",
+  "ledger.noteHint": "बग, यूएक्स सुधार या विचार इस फ़ोन पर ऑफ़लाइन सेव करें।",
+  "ledger.noteSheetTitle": "दिक्कत या सुझाव लिखें",
+  "ledger.noteSheetHint": "ऐप वर्ज़न और स्क्रीन के साथ ledger/user-notes.jsonl में ऑफ़लाइन सेव होता है। इंटरनेट की इजाज़त नहीं।",
+  "ledger.noteKindBug": "बग",
+  "ledger.noteKindUx": "यूएक्स सुधार",
+  "ledger.noteKindIdea": "सुझाव",
+  "ledger.noteInputLabel": "छोटा नोट",
+  "ledger.noteInputPlaceholder": "क्या हुआ या क्या बेहतर हो सकता है?",
+  "ledger.noteSave": "नोट सेव करें",
+  "ledger.noteSaved": "नोट ऑफ़लाइन सेव हो गया।",
+  "ledger.noteFailed": "नोट सेव नहीं हो सका।",
+  "ledger.diagnosticsTitle": "लोकल डायग्नोस्टिक्स जर्नल (15 दिन, ऑफ़लाइन)",
+  "ledger.diagnosticsHint": "स्पीड और गड़बड़ी समझने के लिए सिर्फ़ तय कोड सेव करता है। कोई राशि, निजी जानकारी या इंटरनेट नहीं।"
 }
