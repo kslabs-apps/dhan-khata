@@ -167,6 +167,7 @@ class MainActivity : AppCompatActivity() {
         // When the phone's storage is full nothing is added, and the next time the app opens it tries again.
         store.write { added = store.ledger.applyDueRules() }
         if (added > 0) recurringAdded += added
+        store.runDailyAutoBackupIfDue(today)
     }
 
     private fun handle(intent: Intent?) {

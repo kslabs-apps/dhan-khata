@@ -25,6 +25,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -65,6 +66,7 @@ import androidx.core.os.LocaleListCompat
 import com.ks.expense.BuildConfig
 import com.ks.expense.R
 import com.ks.expense.backup.AutoBackupKeyStore
+import com.ks.expense.backup.AutoBackupOutcome
 import com.ks.expense.backup.BackupBusyDialog
 import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupPasswordDialog
@@ -157,13 +159,19 @@ fun SettingsScreen(
     // Pillar 2: Auto Daily SAF Folder Rolling Backup state.
     var autoBackupUri by remember { mutableStateOf(store.settings.autoBackupFolderUri) }
     var lastAutoBackupDay by remember { mutableStateOf(store.settings.lastAutoBackupDay) }
+    var lastAutoBackupStatus by remember { mutableStateOf(store.settings.lastAutoBackupStatus) }
+    var lastAutoBackupAttemptDay by remember { mutableStateOf(store.settings.lastAutoBackupAttemptDay) }
     var choosingAutoPassword by remember { mutableStateOf(false) }
     val pendingAutoTreeUri = remember { mutableStateOf<Uri?>(null) }
+
+    // Pre-restore undo state.
+    var hasSafetyBackup by remember { mutableStateOf(store.hasSafetyBackup()) }
+    var confirmUndoRestore by rememberSaveable { mutableStateOf(false) }
 
     // Spec 96: Local offline ledger state.
     val diagnosticsEnabled by store.settings.diagnosticsJournalEnabled.collectAsState()
     var showNoteSheet by rememberSaveable { mutableStateOf(false) }
-    val localLedger = remember(context) { LocalLedger(context.filesDir.toPath()) }
+    val localLedger = store.localLedger
 
     val list = rememberLazyListState()
     var lockPage by remember { mutableStateOf<LockPage?>(null) }
@@ -183,6 +191,7 @@ fun SettingsScreen(
             } catch (_: IOException) {
                 resources.getString(R.string.common_error_generic)
             } catch (_: SecurityException) {
+                runCatching { localLedger.recordFault(store.settings.diagnosticsJournalEnabled.value, com.ks.utility.journal.EventCode.OpPermissionDenied) }
                 resources.getString(R.string.common_error_permission)
             }
             snackbar.showSnackbar(message)
@@ -214,6 +223,20 @@ fun SettingsScreen(
         report {
             val count = store.exportJson(uri)
             resources.getQuantityString(R.plurals.data_exported, count, count)
+        }
+    }
+
+    // Spec 96: 1-tap SAF Export of <filesDir>/ledger/ (fault-journal.jsonl + user-notes.jsonl)
+    val exportLedgerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        report {
+            val bundle = withContext(Dispatchers.IO) { localLedger.exportBundleJson() }
+            withContext(Dispatchers.IO) {
+                val out = context.contentResolver.openOutputStream(uri, "wt")
+                    ?: throw IOException("No output stream")
+                out.use { it.write(bundle.toByteArray(Charsets.UTF_8)) }
+            }
+            resources.getString(R.string.ledger_exported)
         }
     }
 
@@ -445,6 +468,16 @@ fun SettingsScreen(
                     restoreLauncher.launch(arrayOf("*/*"))
                 }
             }
+            if (hasSafetyBackup) {
+                item {
+                    DataAction(
+                        stringResource(R.string.restore_undo_title),
+                        stringResource(R.string.restore_undo_hint),
+                    ) {
+                        confirmUndoRestore = true
+                    }
+                }
+            }
             // Pillar 2: Auto Daily SAF Folder Rolling Backup (7-day rolling)
             item {
                 ListItem(
@@ -456,8 +489,14 @@ fun SettingsScreen(
                     supportingContent = {
                         Text(
                             if (autoBackupUri != null) {
-                                lastAutoBackupDay?.let { stringResource(R.string.auto_backup_last, it.toString()) }
-                                    ?: stringResource(R.string.auto_backup_ready)
+                                val attempt = lastAutoBackupAttemptDay?.toString().orEmpty()
+                                when (lastAutoBackupStatus) {
+                                    ExpenseStore.STATUS_FAILED -> stringResource(R.string.auto_backup_status_failed, attempt)
+                                    ExpenseStore.STATUS_SKIPPED_EMPTY -> stringResource(R.string.auto_backup_status_skipped_empty, attempt)
+                                    ExpenseStore.STATUS_NO_KEY -> stringResource(R.string.auto_backup_status_no_key)
+                                    else -> lastAutoBackupDay?.let { stringResource(R.string.auto_backup_last, it.toString()) }
+                                        ?: stringResource(R.string.auto_backup_ready)
+                                }
                             } else {
                                 stringResource(R.string.auto_backup_hint)
                             },
@@ -473,9 +512,13 @@ fun SettingsScreen(
                                 } else {
                                     store.settings.autoBackupFolderUri = null
                                     store.settings.lastAutoBackupDay = null
+                                    store.settings.lastAutoBackupStatus = null
+                                    store.settings.lastAutoBackupAttemptDay = null
                                     AutoBackupKeyStore.clearPassphrase(context)
                                     autoBackupUri = null
                                     lastAutoBackupDay = null
+                                    lastAutoBackupStatus = null
+                                    lastAutoBackupAttemptDay = null
                                 }
                             },
                         )
@@ -493,10 +536,15 @@ fun SettingsScreen(
                                 busy = resources.getString(R.string.backup_working)
                                 try {
                                     store.settings.lastAutoBackupDay = null
-                                    val wrote = store.maybeAutoBackup(pass, LocalDate.now())
+                                    val outcome = store.maybeAutoBackupDetailed(pass, LocalDate.now())
                                     lastAutoBackupDay = store.settings.lastAutoBackupDay
-                                    if (wrote) resources.getString(R.string.auto_backup_done)
-                                    else resources.getString(R.string.data_backup_failed)
+                                    lastAutoBackupStatus = store.settings.lastAutoBackupStatus
+                                    lastAutoBackupAttemptDay = store.settings.lastAutoBackupAttemptDay
+                                    when (outcome) {
+                                        AutoBackupOutcome.WRITTEN -> resources.getString(R.string.auto_backup_done)
+                                        AutoBackupOutcome.SKIPPED_EMPTY -> resources.getString(R.string.auto_backup_status_skipped_empty, LocalDate.now().toString())
+                                        else -> resources.getString(R.string.data_backup_failed)
+                                    }
                                 } finally {
                                     pass.wipe()
                                     busy = null
@@ -551,6 +599,15 @@ fun SettingsScreen(
                         )
                     },
                 )
+            }
+            item {
+                DataAction(
+                    stringResource(R.string.ledger_export_title),
+                    stringResource(R.string.ledger_export_hint),
+                ) {
+                    lock.expectPicker()
+                    exportLedgerLauncher.launch("dhan-khata-ledger-${LocalDate.now()}.json")
+                }
             }
 
             if (BuildConfig.STORE_LINK) {
@@ -661,10 +718,15 @@ fun SettingsScreen(
                             store.settings.lastAutoBackupDay = null
                             autoBackupUri = tree.toString()
                             busy = resources.getString(R.string.backup_working)
-                            val wrote = store.maybeAutoBackup(pass, LocalDate.now())
+                            val outcome = store.maybeAutoBackupDetailed(pass, LocalDate.now())
                             lastAutoBackupDay = store.settings.lastAutoBackupDay
-                            if (wrote) resources.getString(R.string.auto_backup_done)
-                            else resources.getString(R.string.auto_backup_ready)
+                            lastAutoBackupStatus = store.settings.lastAutoBackupStatus
+                            lastAutoBackupAttemptDay = store.settings.lastAutoBackupAttemptDay
+                            when (outcome) {
+                                AutoBackupOutcome.WRITTEN -> resources.getString(R.string.auto_backup_done)
+                                AutoBackupOutcome.SKIPPED_EMPTY -> resources.getString(R.string.auto_backup_status_skipped_empty, LocalDate.now().toString())
+                                else -> resources.getString(R.string.auto_backup_ready)
+                            }
                         } finally {
                             pass.wipe()
                             busy = null
@@ -695,6 +757,7 @@ fun SettingsScreen(
     csvMapperState?.let { (bytes, preview) ->
         CsvColumnMapperDialog(
             preview = preview,
+            csvText = bytes.toString(Charsets.UTF_8),
             onConfirm = { map ->
                 csvMapperState = null
                 scope.launch {
@@ -704,6 +767,42 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { csvMapperState = null },
+        )
+    }
+
+    if (confirmUndoRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmUndoRestore = false },
+            title = { Text(stringResource(R.string.restore_undo_title)) },
+            text = { Text(stringResource(R.string.restore_undo_confirm_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmUndoRestore = false
+                        report {
+                            val safetyPass = AutoBackupKeyStore.loadOrCreateSafetyPassphrase(context)
+                            busy = resources.getString(R.string.backup_checking)
+                            try {
+                                val read = store.undoLastRestore(safetyPass)
+                                hasSafetyBackup = store.hasSafetyBackup()
+                                when (read) {
+                                    is BackupRead.Ready -> resources.getQuantityString(R.plurals.data_restored, read.data.transactions.size, read.data.transactions.size)
+                                    null -> resources.getString(R.string.restore_undo_none)
+                                    else -> resources.getString(R.string.data_bad_backup)
+                                }
+                            } finally {
+                                safetyPass.wipe()
+                                busy = null
+                            }
+                        }
+                    },
+                ) { Text(stringResource(R.string.restore_undo_confirm_button)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUndoRestore = false }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
         )
     }
 
@@ -733,6 +832,7 @@ fun SettingsScreen(
                         val safetyPass = AutoBackupKeyStore.loadOrCreateSafetyPassphrase(context)
                         try {
                             val ok = store.write { store.restore(data, RestoreMode.REPLACE_ALL, safetyPass) }
+                            hasSafetyBackup = store.hasSafetyBackup()
                             if (ok) resources.getQuantityString(R.plurals.data_restored, data.transactions.size, data.transactions.size)
                             else resources.getString(R.string.save_failed)
                         } finally {
@@ -762,6 +862,7 @@ fun SettingsScreen(
                     } catch (_: IOException) {
                         false
                     } catch (_: SecurityException) {
+                        runCatching { localLedger.recordFault(store.settings.diagnosticsJournalEnabled.value, com.ks.utility.journal.EventCode.OpPermissionDenied) }
                         false
                     }
                     if (saved) {

@@ -8,8 +8,11 @@ import com.ks.expense.data.ExpenseStore
 import com.ks.expense.lock.AppLock
 import com.ks.expense.reminders.Reminders
 import com.ks.expense.settings.AppSettings
+import com.ks.expense.settings.LocalLedger
 import com.ks.expense.settings.apply
+import com.ks.utility.journal.EventCode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 
@@ -18,6 +21,9 @@ class ExpenseApp : Application() {
     val lock: AppLock by lazy { AppLock(this) }
 
     val settings: AppSettings by lazy { AppSettings(this) }
+
+    /** Single shared offline ledger instance (Spec 96 §2). */
+    val localLedger: LocalLedger by lazy { LocalLedger(filesDir.toPath()) }
 
     /** The app's data once it is open, for a screen that must not wait. */
     @Volatile
@@ -29,7 +35,7 @@ class ExpenseApp : Application() {
      * opened; asking again tries again.
      */
     val store: ExpenseStore by lazy {
-        ExpenseStore(this, ExpenseDatabase.open(this), settings).also { openedStore = it }
+        ExpenseStore(this, ExpenseDatabase.open(this), settings, localLedger).also { openedStore = it }
     }
 
     /** [store], or null when it cannot be opened now. */
@@ -40,6 +46,7 @@ class ExpenseApp : Application() {
     } catch (e: Exception) {
         // The kind of failure only: a message could name what is in the database.
         Log.e("KsExpense", "The database was not opened: ${generateSequence<Throwable>(e) { it.cause }.joinToString { it.javaClass.simpleName }}")
+        runCatching { localLedger.recordFault(settings.diagnosticsJournalEnabled.value, EventCode.DbLockRetry) }
         null
     }
 
@@ -60,9 +67,13 @@ class ExpenseApp : Application() {
         }
         // Open the database while the first frame is drawn, so the month's data is ready sooner.
         thread(name = "open-database") {
-            tryToOpen()
+            val opened = tryToOpen()
             // Normally planned already; not after the phone's data was cleared of jobs by a forced stop.
             planReminders()
+            // Run daily rolling SAF auto-backup once per calendar day off the main thread.
+            if (opened != null) {
+                runCatching { runBlocking(Dispatchers.IO) { opened.runDailyAutoBackupIfDue() } }
+            }
         }
     }
 }

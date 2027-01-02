@@ -18,10 +18,16 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.ResolverStyle
+import java.time.temporal.ChronoField
 import java.util.Locale
 
 /** Known third-party CSV shapes detected automatically by [CsvImport.preview]. */
 enum class CsvPreset { DHAN_KHATA, EASY_HISAB, GIST_MONEY, BANK_DEBIT_CREDIT, GENERIC }
+
+/** Date day/month order policy applied consistently across an entire CSV file. */
+enum class CsvDateOrder { AUTO, DMY, MDY }
 
 /** User-editable 1-screen column mapping for importing arbitrary CSVs (Spec 94 §7.2). */
 data class CsvColumnMap(
@@ -40,6 +46,20 @@ data class CsvColumnMap(
     val contactNoteCol: Int? = null,
     val defaultCurrency: String = Money.DEFAULT_CURRENCY,
     val defaultAccountName: String = DefaultAccount.NAME,
+    val dateOrder: CsvDateOrder = CsvDateOrder.AUTO,
+)
+
+/** Row breakdown shown to the user before confirming CSV import. */
+data class CsvImportSummary(
+    val incomeCount: Int,
+    val spendingCount: Int,
+    val skippedCount: Int,
+)
+
+/** Full result of [CsvImport.importMappedResult]. */
+data class CsvImportResult(
+    val data: BackupData,
+    val summary: CsvImportSummary,
 )
 
 /** Preview returned before executing [CsvImport.importMapped]. */
@@ -48,6 +68,7 @@ data class CsvImportPreview(
     val sampleRows: List<List<String>>,
     val preset: CsvPreset,
     val suggestedMap: CsvColumnMap,
+    val detectedDateOrder: CsvDateOrder = CsvDateOrder.DMY,
 )
 
 /**
@@ -55,16 +76,98 @@ data class CsvImportPreview(
  * statements, and *Dhan Khata* CSV exports (zero floating point, formula unguarding).
  */
 object CsvImport {
-    private val DATE_FORMATS = listOf(
-        DateTimeFormatter.ISO_LOCAL_DATE,
-        DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ENGLISH),
-        DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH),
-        DateTimeFormatter.ofPattern("MM/dd/yyyy", Locale.ENGLISH),
-        DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH),
-        DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.ENGLISH),
-        DateTimeFormatter.ofPattern("d/M/yyyy", Locale.ENGLISH),
-        DateTimeFormatter.ofPattern("d-M-yyyy", Locale.ENGLISH),
+    private val NON_ALNUM = Regex("""[^a-z0-9]+""")
+    private val NUMERIC_DATE_REGEX = Regex("""^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$""")
+    private val TRAILING_TIME_REGEX = Regex("""\s+\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s*[aApP][mM])?.*$""")
+    private val TRAILING_CR_REGEX = Regex("""(?:^|[\s\d.(])cr\.?\)?$""", RegexOption.IGNORE_CASE)
+    private val TRAILING_DR_REGEX = Regex("""(?:^|[\s\d.(])dr\.?\)?$""", RegexOption.IGNORE_CASE)
+    private val STRIP_TRAILING_CR_DR = Regex("""(?:\s*\((?:cr|dr)\.?\)|(?<=[\s\d.])(?:cr|dr)\.?)\s*$""", RegexOption.IGNORE_CASE)
+    private val STRIP_INR_TOKEN = Regex("""\binr\b""", RegexOption.IGNORE_CASE)
+
+    private fun twoDigitYearFormatter(pattern: String): DateTimeFormatter =
+        DateTimeFormatterBuilder()
+            .parseCaseInsensitive()
+            .appendPattern(pattern)
+            .appendValueReduced(ChronoField.YEAR, 2, 2, 2000)
+            .toFormatter(Locale.ENGLISH)
+            .withResolverStyle(ResolverStyle.STRICT)
+
+    private fun strictFormatter(pattern: String): DateTimeFormatter =
+        DateTimeFormatterBuilder()
+            .parseCaseInsensitive()
+            .appendPattern(pattern)
+            .toFormatter(Locale.ENGLISH)
+            .withResolverStyle(ResolverStyle.STRICT)
+
+    private val ORDER_INDEPENDENT_DATE_FORMATS = listOf(
+        strictFormatter("uuuu-MM-dd"),
+        strictFormatter("uuuu/MM/dd"),
+        strictFormatter("uuuu-M-d"),
+        strictFormatter("uuuu/M/d"),
+        strictFormatter("d-MMM-uuuu"),
+        strictFormatter("dd-MMM-uuuu"),
+        strictFormatter("d MMM uuuu"),
+        strictFormatter("dd MMM uuuu"),
+        strictFormatter("d/MMM/uuuu"),
+        strictFormatter("dd/MMM/uuuu"),
+        twoDigitYearFormatter("d-MMM-"),
+        twoDigitYearFormatter("dd-MMM-"),
+        twoDigitYearFormatter("d MMM "),
+        twoDigitYearFormatter("dd MMM "),
+        twoDigitYearFormatter("d/MMM/"),
+        twoDigitYearFormatter("dd/MMM/"),
     )
+
+    private val DMY_DATE_FORMATS = listOf(
+        strictFormatter("d/M/uuuu"),
+        strictFormatter("dd/MM/uuuu"),
+        strictFormatter("d-M-uuuu"),
+        strictFormatter("dd-MM-uuuu"),
+        strictFormatter("d.M.uuuu"),
+        strictFormatter("dd.MM.uuuu"),
+        twoDigitYearFormatter("d/M/"),
+        twoDigitYearFormatter("dd/MM/"),
+        twoDigitYearFormatter("d-M-"),
+        twoDigitYearFormatter("dd-MM-"),
+    )
+
+    private val MDY_DATE_FORMATS = listOf(
+        strictFormatter("M/d/uuuu"),
+        strictFormatter("MM/dd/uuuu"),
+        strictFormatter("M-d-uuuu"),
+        strictFormatter("MM-dd-uuuu"),
+        twoDigitYearFormatter("M/d/"),
+        twoDigitYearFormatter("MM/dd/"),
+        twoDigitYearFormatter("M-d-"),
+        twoDigitYearFormatter("MM-dd-"),
+    )
+
+    private data class ParsedHeader(
+        val index: Int,
+        val norm: String,
+        val tokens: List<String>,
+    )
+
+    private fun parseHeader(index: Int, raw: String): ParsedHeader {
+        val norm = raw.trim().lowercase(Locale.ROOT).replace(NON_ALNUM, " ").trim()
+        val tokens = if (norm.isEmpty()) emptyList() else norm.split(' ')
+        return ParsedHeader(index, norm, tokens)
+    }
+
+    private fun containsTokenSequence(haystack: List<String>, needle: List<String>): Boolean {
+        if (needle.isEmpty() || needle.size > haystack.size) return false
+        for (start in 0..haystack.size - needle.size) {
+            var matched = true
+            for (offset in needle.indices) {
+                if (haystack[start + offset] != needle[offset]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return true
+        }
+        return false
+    }
 
     fun preview(text: String, maxSamples: Int = 5): CsvImportPreview? {
         val rows = CsvReader.read(text) ?: return null
@@ -73,44 +176,163 @@ object CsvImport {
         if (headers.isEmpty()) return null
         val preset = detectPreset(headers)
         val map = suggestMap(headers)
-        return CsvImportPreview(headers, rows.drop(1).take(maxSamples), preset, map)
+        val dateSamples = rows.drop(1).map { row ->
+            if (map.dateCol in row.indices) CsvReader.unguard(row[map.dateCol]).trim() else ""
+        }
+        val detectedOrder = resolveDateOrder(dateSamples, CsvDateOrder.AUTO)
+        return CsvImportPreview(headers, rows.drop(1).take(maxSamples), preset, map, detectedOrder)
     }
 
     fun detectPreset(headers: List<String>): CsvPreset {
-        val lower = headers.map { it.trim().lowercase() }
+        val lower = headers.map { it.trim().lowercase(Locale.ROOT) }
+        val parsed = headers.mapIndexed { idx, h -> parseHeader(idx, h) }
         val joined = lower.joinToString(",")
+        fun hasToken(vararg words: String): Boolean =
+            parsed.any { h -> words.any { w -> containsTokenSequence(h.tokens, w.split(' ')) } }
         return when {
             joined == Csv.HEADER || joined == Csv.LEGACY_HEADER -> CsvPreset.DHAN_KHATA
-            lower.any { "you gave" in it || "you got" in it || "party" in it || "customer" in it } -> CsvPreset.EASY_HISAB
-            lower.any { "withdrawal" in it || "debit" in it } && lower.any { "deposit" in it || "credit" in it } -> CsvPreset.BANK_DEBIT_CREDIT
-            lower.any { it == "payee" || it == "payment mode" || it == "mode" } && lower.any { it == "category" } -> CsvPreset.GIST_MONEY
+            hasToken("you gave", "you got", "party", "customer") -> CsvPreset.EASY_HISAB
+            hasToken("withdrawal", "debit") && hasToken("deposit", "credit") -> CsvPreset.BANK_DEBIT_CREDIT
+            hasToken("payee", "payment mode", "mode") && hasToken("category") -> CsvPreset.GIST_MONEY
             else -> CsvPreset.GENERIC
         }
     }
 
     fun suggestMap(headers: List<String>): CsvColumnMap {
-        val lower = headers.map { it.trim().lowercase() }
-        fun find(vararg candidates: String): Int? =
-            lower.indexOfFirst { h -> candidates.any { c -> h == c || c in h } }.takeIf { it >= 0 }
+        val parsed = headers.mapIndexed { idx, h -> parseHeader(idx, h) }
 
-        val debit = find("debit", "withdrawal", "you gave", "gave", "dr")
-        val credit = find("credit", "deposit", "you got", "got", "cr")
-        val amount = find("amount", "amt", "value", "total")
+        fun find(
+            vararg candidates: String,
+            exclude: Set<Int> = emptySet(),
+            predicate: (ParsedHeader) -> Boolean = { true },
+        ): Int? {
+            val normalizedCandidates = candidates.map { c ->
+                val norm = c.trim().lowercase(Locale.ROOT).replace(NON_ALNUM, " ").trim()
+                norm to norm.split(' ').filter { it.isNotEmpty() }
+            }
+            // Pass 1: exact normalized header match across all headers (priority order by candidate).
+            for ((cNorm, _) in normalizedCandidates) {
+                parsed.firstOrNull { it.index !in exclude && predicate(it) && it.norm == cNorm }?.let { return it.index }
+            }
+            // Pass 2: whole-word / contiguous token sequence match across all headers (never substring).
+            for ((_, cTokens) in normalizedCandidates) {
+                parsed.firstOrNull { it.index !in exclude && predicate(it) && containsTokenSequence(it.tokens, cTokens) }?.let { return it.index }
+            }
+            return null
+        }
+
+        val isDateLike: (ParsedHeader) -> Boolean = { h -> "date" in h.tokens || "dt" in h.tokens }
+        val isTypeDrCrPair: (ParsedHeader) -> Boolean = { h ->
+            containsTokenSequence(h.tokens, listOf("dr", "cr")) || containsTokenSequence(h.tokens, listOf("cr", "dr"))
+        }
+
+        val dateCol = find("date", "txn date", "transaction date", "day")
+        val typeCol = find("dr/cr", "cr/dr", "txn type", "type", "kind", exclude = setOfNotNull(dateCol))
+        val excludedFromDebitCredit = setOfNotNull(dateCol, typeCol)
+        val debit = find(
+            "debit", "withdrawal", "you gave", "gave", "dr",
+            exclude = excludedFromDebitCredit,
+            predicate = { !isDateLike(it) && !isTypeDrCrPair(it) },
+        )
+        val credit = find(
+            "credit", "deposit", "you got", "got", "cr",
+            exclude = excludedFromDebitCredit + setOfNotNull(debit),
+            predicate = { !isDateLike(it) && !isTypeDrCrPair(it) },
+        )
+        val amount = find(
+            "amount", "amt", "total", "value",
+            exclude = excludedFromDebitCredit + setOfNotNull(debit, credit),
+            predicate = { !isDateLike(it) && !isTypeDrCrPair(it) },
+        )
+        val usedMoneyOrDate = setOfNotNull(dateCol, typeCol, debit, credit, amount)
+
         return CsvColumnMap(
-            dateCol = find("date", "txn date", "transaction date", "day") ?: 0,
+            dateCol = dateCol ?: 0,
             amountCol = amount ?: if (debit == null && credit == null) 1 else null,
             debitCol = debit,
             creditCol = credit,
-            currencyCol = find("currency", "curr", "iso"),
-            typeCol = find("type", "txn type", "dr/cr", "kind"),
-            categoryCol = find("category", "cat", "tag"),
-            noteCol = find("note", "description", "narration", "remarks", "particulars", "details", "memo"),
-            accountCol = find("account", "payment mode", "mode", "bank", "wallet", "source"),
-            toAccountCol = find("to_account", "to account", "target", "payee"),
-            personCol = find("party", "customer", "person", "friend", "contact"),
-            splitGroupCol = find("split_group_id", "split group"),
-            contactNoteCol = find("contact_note", "person_note", "side note"),
+            currencyCol = find("currency", "curr", "iso", exclude = usedMoneyOrDate),
+            typeCol = typeCol,
+            categoryCol = find("category", "cat", "tag", exclude = usedMoneyOrDate),
+            noteCol = find("note", "description", "narration", "remarks", "particulars", "details", "memo", exclude = usedMoneyOrDate),
+            accountCol = find("account", "payment mode", "mode", "bank", "wallet", "source", exclude = usedMoneyOrDate),
+            toAccountCol = find("to_account", "to account", "target", "payee", exclude = usedMoneyOrDate),
+            personCol = find("party", "customer", "person", "friend", "contact", exclude = usedMoneyOrDate),
+            splitGroupCol = find("split_group_id", "split group", exclude = usedMoneyOrDate),
+            contactNoteCol = find("contact_note", "person_note", "side note", exclude = usedMoneyOrDate),
         )
+    }
+
+    /**
+     * Resolves DMY vs MDY once for the entire file. Defaults to DMY (Indian bank convention)
+     * when every numeric date is ambiguous or mixed.
+     */
+    fun resolveDateOrder(dates: List<String>, requested: CsvDateOrder): CsvDateOrder {
+        if (requested != CsvDateOrder.AUTO) return requested
+        var sawDmy = false
+        var sawMdy = false
+        for (raw in dates) {
+            val cleaned = stripTime(raw)
+            val m = NUMERIC_DATE_REGEX.matchEntire(cleaned) ?: continue
+            val first = m.groupValues[1].toIntOrNull() ?: continue
+            val second = m.groupValues[2].toIntOrNull() ?: continue
+            if (first in 13..31 && second in 1..12) sawDmy = true
+            else if (second in 13..31 && first in 1..12) sawMdy = true
+        }
+        return when {
+            sawMdy && !sawDmy -> CsvDateOrder.MDY
+            else -> CsvDateOrder.DMY
+        }
+    }
+
+    /** Fast summary preview ("N income, N spending, N skipped") without mutating any DB state. */
+    fun summarizeMapped(text: String, map: CsvColumnMap): CsvImportSummary {
+        val rows = CsvReader.read(text) ?: return CsvImportSummary(0, 0, 0)
+        if (rows.size < 2) return CsvImportSummary(0, 0, 0)
+        val dataRows = rows.drop(1)
+        fun cell(row: List<String>, col: Int?): String =
+            if (col == null || col !in row.indices) "" else CsvReader.unguard(row[col]).trim()
+
+        val resolvedOrder = resolveDateOrder(dataRows.map { cell(it, map.dateCol) }, map.dateOrder)
+        var income = 0
+        var spending = 0
+        var skipped = 0
+        for (row in dataRows) {
+            val date = parseDate(cell(row, map.dateCol), resolvedOrder)
+            if (date == null) {
+                skipped++
+                continue
+            }
+            val currency = cell(row, map.currencyCol).uppercase(Locale.ROOT).takeIf(Currencies::isValid) ?: map.defaultCurrency
+            val typeRaw = cell(row, map.typeCol).lowercase(Locale.ROOT)
+            val personName = cell(row, map.personCol)
+            val amountPair = resolveAmountAndDirection(
+                amountRaw = cell(row, map.amountCol),
+                debitRaw = cell(row, map.debitCol),
+                creditRaw = cell(row, map.creditCol),
+                typeRaw = typeRaw,
+                currency = currency,
+            )
+            if (amountPair == null || !Ledger.validAmount(amountPair.first)) {
+                skipped++
+                continue
+            }
+            val direction = amountPair.second
+            val txType = when {
+                personName.isNotEmpty() && direction == Direction.OUT -> TxType.IOU_LENT
+                personName.isNotEmpty() && direction == Direction.IN -> TxType.IOU_REPAID
+                "transfer" in typeRaw -> TxType.TRANSFER
+                "card bill" in typeRaw -> TxType.CARD_BILL
+                "income" in typeRaw || direction == Direction.IN -> TxType.INCOME
+                else -> TxType.EXPENSE
+            }
+            if (txType == TxType.TRANSFER && cell(row, map.toAccountCol).isEmpty()) {
+                skipped++
+                continue
+            }
+            if (txType == TxType.INCOME || txType == TxType.IOU_REPAID) income++ else spending++
+        }
+        return CsvImportSummary(incomeCount = income, spendingCount = spending, skippedCount = skipped)
     }
 
     /**
@@ -122,15 +344,29 @@ object CsvImport {
         current: BackupData,
         zone: ZoneId,
         now: Long = System.currentTimeMillis(),
-    ): Pair<BackupData, Int>? {
+    ): Pair<BackupData, Int>? = importMappedResult(text, map, current, zone, now)?.let { it.data to it.summary.skippedCount }
+
+    /**
+     * Converts mapped CSV rows into a validated [BackupData] with income/spending/skipped counts.
+     */
+    fun importMappedResult(
+        text: String,
+        map: CsvColumnMap,
+        current: BackupData,
+        zone: ZoneId,
+        now: Long = System.currentTimeMillis(),
+    ): CsvImportResult? {
         val rows = CsvReader.read(text) ?: return null
         if (rows.size < 2) return null
+        val dataRows = rows.drop(1)
         val categories = current.categories.toMutableList()
         val accounts = current.accounts.toMutableList()
         if (accounts.none { it.id == DefaultAccount.ID }) accounts += DefaultAccount.create(now)
 
         fun cell(row: List<String>, col: Int?): String =
             if (col == null || col !in row.indices) "" else CsvReader.unguard(row[col]).trim()
+
+        val resolvedOrder = resolveDateOrder(dataRows.map { cell(it, map.dateCol) }, map.dateOrder)
 
         fun ensureCategory(name: String, kind: String): Category {
             val norm = Dedup.note(name)
@@ -166,15 +402,17 @@ object CsvImport {
         }
 
         val transactions = mutableListOf<TransactionEntity>()
+        var incomeCount = 0
+        var spendingCount = 0
         var skipped = 0
-        for (row in rows.drop(1)) {
-            val date = parseDate(cell(row, map.dateCol))
+        for (row in dataRows) {
+            val date = parseDate(cell(row, map.dateCol), resolvedOrder)
             if (date == null) {
                 skipped++
                 continue
             }
-            val currency = cell(row, map.currencyCol).uppercase().takeIf(Currencies::isValid) ?: map.defaultCurrency
-            val typeRaw = cell(row, map.typeCol).lowercase()
+            val currency = cell(row, map.currencyCol).uppercase(Locale.ROOT).takeIf(Currencies::isValid) ?: map.defaultCurrency
+            val typeRaw = cell(row, map.typeCol).lowercase(Locale.ROOT)
             val personName = cell(row, map.personCol)
             val contactNote = cell(row, map.contactNoteCol).takeIf { it.isNotEmpty() }
 
@@ -257,9 +495,10 @@ object CsvImport {
                 ),
                 zone,
             )
+            if (txType == TxType.INCOME || txType == TxType.IOU_REPAID) incomeCount++ else spendingCount++
         }
         val data = BackupData(categories = categories, transactions = transactions, accounts = accounts, cards = current.cards)
-        return if (data.isValid()) data to skipped else null
+        return if (data.isValid()) CsvImportResult(data, CsvImportSummary(incomeCount, spendingCount, skipped)) else null
     }
 
     private enum class Direction { IN, OUT }
@@ -283,10 +522,16 @@ object CsvImport {
         }
         if (amountRaw.isEmpty()) return null
         val trimmed = amountRaw.trim()
-        val isNeg = trimmed.startsWith('-') || trimmed.startsWith('−') || (trimmed.startsWith('(') && trimmed.endsWith(')'))
+        // Detect trailing Cr/Dr suffix BEFORE cleanMoney strips it so "1,500.00 Cr" books as income.
+        val isCrSuffix = TRAILING_CR_REGEX.containsMatchIn(trimmed)
+        val isDrSuffix = !isCrSuffix && TRAILING_DR_REGEX.containsMatchIn(trimmed)
+        val isNeg = trimmed.startsWith('-') || trimmed.startsWith('−') ||
+            (!isCrSuffix && trimmed.startsWith('(') && trimmed.endsWith(')'))
         val cleaned = cleanMoney(trimmed)
         val amt = Money.parse(cleaned, currency) ?: return null
         val dir = when {
+            isCrSuffix -> Direction.IN
+            isDrSuffix -> Direction.OUT
             isNeg -> Direction.OUT
             typeRaw in setOf("cr", "credit", "income", "deposit", "you got", "repaid") -> Direction.IN
             typeRaw in setOf("dr", "debit", "expense", "withdrawal", "you gave", "lent") -> Direction.OUT
@@ -296,20 +541,30 @@ object CsvImport {
     }
 
     private fun cleanMoney(raw: String): String =
-        raw.trim().removePrefix("(").removeSuffix(")").removePrefix("-").removePrefix("−").removePrefix("+")
+        raw.trim()
+            .replace(STRIP_TRAILING_CR_DR, "")
+            .trim()
+            .removePrefix("(").removeSuffix(")")
+            .removePrefix("-").removePrefix("−").removePrefix("+")
             .removePrefix("₹").removePrefix("$").removePrefix("€").removePrefix("£")
-            .replace("INR", "", ignoreCase = true)
-            .replace("Cr", "", ignoreCase = true)
-            .replace("Dr", "", ignoreCase = true)
+            .replace(STRIP_INR_TOKEN, "")
             .trim()
 
     private fun guessAccountType(name: String): AccountType =
-        if (name.lowercase().contains("cash")) AccountType.CASH else AccountType.BANK_UPI
+        if (name.lowercase(Locale.ROOT).contains("cash")) AccountType.CASH else AccountType.BANK_UPI
 
-    private fun parseDate(text: String): LocalDate? {
+    private fun stripTime(text: String): String =
+        text.trim().substringBefore('T').replace(TRAILING_TIME_REGEX, "").trim()
+
+    private fun parseDate(text: String, order: CsvDateOrder): LocalDate? {
         if (text.isEmpty()) return null
-        val dateOnly = text.substringBefore('T').substringBefore(' ')
-        for (fmt in DATE_FORMATS) {
+        val dateOnly = stripTime(text)
+        if (dateOnly.isEmpty()) return null
+        for (fmt in ORDER_INDEPENDENT_DATE_FORMATS) {
+            runCatching { return LocalDate.parse(dateOnly, fmt) }
+        }
+        val orderFormats = if (order == CsvDateOrder.MDY) MDY_DATE_FORMATS else DMY_DATE_FORMATS
+        for (fmt in orderFormats) {
             runCatching { return LocalDate.parse(dateOnly, fmt) }
         }
         return null

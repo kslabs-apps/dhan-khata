@@ -68,6 +68,16 @@ class AppSettings(context: Context) {
         get() = prefs.getLong(KEY_LAST_AUTO_BACKUP_DAY, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let(LocalDate::ofEpochDay)
         set(day) = prefs.edit { if (day == null) remove(KEY_LAST_AUTO_BACKUP_DAY) else putLong(KEY_LAST_AUTO_BACKUP_DAY, day.toEpochDay()) }
 
+    /** Outcome code of the last daily auto-backup attempt (`ok`, `failed`, `skipped_empty`, `no_key`). */
+    var lastAutoBackupStatus: String?
+        get() = prefs.getString(KEY_LAST_AUTO_BACKUP_STATUS, null)?.takeIf { it.isNotBlank() }
+        set(status) = prefs.edit { if (status.isNullOrBlank()) remove(KEY_LAST_AUTO_BACKUP_STATUS) else putString(KEY_LAST_AUTO_BACKUP_STATUS, status) }
+
+    /** Calendar day of the last daily auto-backup attempt. */
+    var lastAutoBackupAttemptDay: LocalDate?
+        get() = prefs.getLong(KEY_LAST_AUTO_BACKUP_ATTEMPT_DAY, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let(LocalDate::ofEpochDay)
+        set(day) = prefs.edit { if (day == null) remove(KEY_LAST_AUTO_BACKUP_ATTEMPT_DAY) else putLong(KEY_LAST_AUTO_BACKUP_ATTEMPT_DAY, day.toEpochDay()) }
+
     private val diagnosticsJournal = MutableStateFlow(prefs.getBoolean(KEY_DIAGNOSTICS_JOURNAL, true))
 
     /** Privacy-first 15-day offline fault journal (`fault-journal.jsonl`, Spec 96 §2). */
@@ -85,6 +95,8 @@ class AppSettings(context: Context) {
         const val KEY_CURRENCY = "default_currency"
         const val KEY_AUTO_BACKUP_URI = "auto_backup_folder_uri"
         const val KEY_LAST_AUTO_BACKUP_DAY = "last_auto_backup_day"
+        const val KEY_LAST_AUTO_BACKUP_STATUS = "last_auto_backup_status"
+        const val KEY_LAST_AUTO_BACKUP_ATTEMPT_DAY = "last_auto_backup_attempt_day"
         const val KEY_DIAGNOSTICS_JOURNAL = "diagnostics_journal_enabled"
     }
 }

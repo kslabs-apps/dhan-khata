@@ -1,11 +1,11 @@
 package com.ks.expense.data
 
 import android.content.Context
-import android.database.SQLException
 import android.net.Uri
-import android.util.Log
 import com.ks.expense.BuildConfig
 import com.ks.expense.accounts.Overview
+import com.ks.expense.backup.AutoBackupKeyStore
+import com.ks.expense.backup.AutoBackupOutcome
 import com.ks.expense.backup.AutoSafBackupManager
 import com.ks.expense.backup.BackupData
 import com.ks.expense.backup.BackupJson
@@ -20,7 +20,6 @@ import com.ks.expense.backup.KsBackup
 import com.ks.expense.backup.KumarSumitTrackerBridge
 import com.ks.expense.backup.PortableJsonResult
 import com.ks.expense.backup.RestoreMode
-import com.ks.expense.backup.readUpTo
 import com.ks.expense.ledger.AccountType
 import com.ks.expense.ledger.TxType
 import com.ks.expense.recurring.Cycle
@@ -28,12 +27,17 @@ import com.ks.expense.recurring.Recurrence
 import com.ks.expense.recurring.SubscriptionCsv
 import com.ks.expense.reports.Months
 import com.ks.expense.settings.AppSettings
+import com.ks.expense.settings.FaultLogOps
+import com.ks.expense.settings.LocalLedger
+import com.ks.utility.applock.wipe
+import com.ks.utility.journal.EventCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
@@ -41,11 +45,18 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** The database plus the file work (export, backup, restore) through the Storage Access Framework. */
-class ExpenseStore(private val context: Context, val database: ExpenseDatabase, val settings: AppSettings) {
+class ExpenseStore(
+    private val context: Context,
+    val database: ExpenseDatabase,
+    val settings: AppSettings,
+    val localLedger: LocalLedger = LocalLedger(context.filesDir.toPath()),
+) {
     val dao: ExpenseDao get() = database.dao()
 
     /** Everything that writes transactions. */
     val ledger = TransactionRepository(database.dao())
+
+    private val safetyDir: File get() = File(context.noBackupFilesDir, SAFETY_BACKUPS_DIR)
 
     /**
      * Writes to the database, to the end even when the screen goes away. False when the phone could not
@@ -53,14 +64,7 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
      */
     suspend fun write(block: suspend () -> Unit): Boolean {
         val saved = withContext(NonCancellable) {
-            try {
-                block()
-                true
-            } catch (e: SQLException) {
-                // The kind of failure only: a message could name what is in the database.
-                Log.e("KsExpense", "Not saved: ${e.javaClass.simpleName}")
-                false
-            }
+            FaultLogOps.writeDb(localLedger, settings.diagnosticsJournalEnabled.value, block)
         }
         // A form that is gone has nothing to close any more.
         currentCoroutineContext().ensureActive()
@@ -210,13 +214,12 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
 
     /** The bytes of a file the user chose; null when it cannot be read or is too large for a backup. */
     suspend fun readFile(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
-        try {
-            context.contentResolver.openInputStream(uri)?.use { it.readUpTo(MAX_BACKUP_BYTES) }
-        } catch (_: IOException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        }
+        FaultLogOps.readStream(
+            ledger = localLedger,
+            enabled = settings.diagnosticsJournalEnabled.value,
+            open = { context.contentResolver.openInputStream(uri) },
+            maxBytes = MAX_BACKUP_BYTES,
+        )
     }
 
     /**
@@ -224,12 +227,14 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
      * [password], which is wiped) or the older plain JSON. Changes nothing.
      */
     suspend fun readBackup(file: ByteArray, password: CharArray? = null): BackupRead = withContext(Dispatchers.Default) {
-        val zone = ZoneId.systemDefault()
-        if (KsBackup.isKsBackup(file)) {
-            KsBackup.read(file, password, zone, MAX_BACKUP_BYTES)
-        } else {
-            BackupJson.read(file.toString(Charsets.UTF_8), zone)?.let { BackupRead.Ready(it) } ?: BackupRead.Damaged
-        }
+        FaultLogOps.readBackupBytes(
+            ledger = localLedger,
+            enabled = settings.diagnosticsJournalEnabled.value,
+            file = file,
+            password = password,
+            zone = ZoneId.systemDefault(),
+            maxBytes = MAX_BACKUP_BYTES,
+        )
     }
 
     /**
@@ -278,13 +283,12 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
 
     /** Reads a shared CSV file (when the share has no text); null when it cannot be read or is too large. */
     suspend fun readSharedText(uri: Uri): String? = withContext(Dispatchers.IO) {
-        try {
-            context.contentResolver.openInputStream(uri)?.use { it.readUpTo(SubscriptionCsv.MAX_CHARS * 4) }?.toString(Charsets.UTF_8)
-        } catch (_: IOException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        }
+        FaultLogOps.readStream(
+            ledger = localLedger,
+            enabled = settings.diagnosticsJournalEnabled.value,
+            open = { context.contentResolver.openInputStream(uri) },
+            maxBytes = SubscriptionCsv.MAX_CHARS * 4,
+        )?.toString(Charsets.UTF_8)
     }
 
     /** Full replacement restore (kept for backward compatibility with existing callers). */
@@ -315,7 +319,6 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         }
         if (safetyPassword != null) {
             val channel = if (BuildConfig.DEBUG) "dev" else "prod"
-            val safetyDir = java.io.File(context.noBackupFilesDir, "safety-backups")
             AutoSafBackupManager.writePreRestoreSafetySnapshot(
                 safetyDir,
                 currentData(),
@@ -328,22 +331,90 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
         return null
     }
 
+    /** True when at least one pre-restore safety snapshot exists in `noBackupFilesDir/safety-backups`. */
+    fun hasSafetyBackup(): Boolean = AutoSafBackupManager.listSafetySnapshots(safetyDir).isNotEmpty()
+
+    /** Restores the newest pre-restore safety snapshot from `noBackupFilesDir/safety-backups`. */
+    suspend fun undoLastRestore(safetyPassword: CharArray): BackupRead? = withContext(Dispatchers.IO) {
+        val read = AutoSafBackupManager.readLatestSafetySnapshot(
+            safetyDir,
+            safetyPassword,
+            ZoneId.systemDefault(),
+            MAX_BACKUP_BYTES,
+        ) ?: return@withContext null
+        if (read is BackupRead.Ready) {
+            restore(read.data)
+        } else if (read == BackupRead.Damaged) {
+            runCatching { localLedger.recordFault(settings.diagnosticsJournalEnabled.value, EventCode.DecodeFallback) }
+        }
+        read
+    }
+
     /** Pillar 2: writes daily rolling `.ksbackup` to the user-granted SAF folder if not already written today. */
-    suspend fun maybeAutoBackup(password: CharArray, today: LocalDate = LocalDate.now()): Boolean {
-        val uriText = settings.autoBackupFolderUri ?: return false
+    suspend fun maybeAutoBackup(password: CharArray, today: LocalDate = LocalDate.now()): Boolean =
+        maybeAutoBackupDetailed(password, today) == AutoBackupOutcome.WRITTEN
+
+    /** Detailed daily auto-backup that records last status and never throws on I/O or permission errors. */
+    suspend fun maybeAutoBackupDetailed(
+        password: CharArray,
+        today: LocalDate = LocalDate.now(),
+    ): AutoBackupOutcome = withContext(Dispatchers.IO) {
+        val uriText = settings.autoBackupFolderUri ?: return@withContext AutoBackupOutcome.SKIPPED_NO_FOLDER
         val channel = if (BuildConfig.DEBUG) "dev" else "prod"
-        val wrote = AutoSafBackupManager.writeIfDue(
-            context = context,
-            treeUri = Uri.parse(uriText),
-            today = today,
-            lastWrittenDay = settings.lastAutoBackupDay,
-            data = currentData(),
-            password = password,
-            appVersion = BuildConfig.VERSION_NAME,
-            channel = channel,
-        )
-        if (wrote) settings.lastAutoBackupDay = today
-        return wrote
+        val outcome = try {
+            AutoSafBackupManager.writeIfDueDetailed(
+                context = context,
+                treeUri = Uri.parse(uriText),
+                today = today,
+                lastWrittenDay = settings.lastAutoBackupDay,
+                data = currentData(),
+                password = password,
+                appVersion = BuildConfig.VERSION_NAME,
+                channel = channel,
+            )
+        } catch (_: SecurityException) {
+            runCatching { localLedger.recordFault(settings.diagnosticsJournalEnabled.value, EventCode.OpPermissionDenied) }
+            AutoBackupOutcome.FAILED
+        } catch (_: IOException) {
+            AutoBackupOutcome.FAILED
+        } catch (_: RuntimeException) {
+            AutoBackupOutcome.FAILED
+        }
+        when (outcome) {
+            AutoBackupOutcome.WRITTEN -> {
+                settings.lastAutoBackupDay = today
+                settings.lastAutoBackupStatus = STATUS_OK
+                settings.lastAutoBackupAttemptDay = today
+            }
+            AutoBackupOutcome.SKIPPED_EMPTY -> {
+                settings.lastAutoBackupStatus = STATUS_SKIPPED_EMPTY
+                settings.lastAutoBackupAttemptDay = today
+            }
+            AutoBackupOutcome.FAILED -> {
+                settings.lastAutoBackupStatus = STATUS_FAILED
+                settings.lastAutoBackupAttemptDay = today
+            }
+            AutoBackupOutcome.NOT_DUE,
+            AutoBackupOutcome.SKIPPED_NO_KEY,
+            AutoBackupOutcome.SKIPPED_NO_FOLDER -> Unit
+        }
+        outcome
+    }
+
+    /** Automatically checks and runs daily SAF backup off the main thread when due on a new day. */
+    suspend fun runDailyAutoBackupIfDue(today: LocalDate = LocalDate.now()): AutoBackupOutcome = withContext(Dispatchers.IO) {
+        if (settings.autoBackupFolderUri == null) return@withContext AutoBackupOutcome.SKIPPED_NO_FOLDER
+        if (!AutoSafBackupManager.shouldWriteToday(today, settings.lastAutoBackupDay)) return@withContext AutoBackupOutcome.NOT_DUE
+        val pass = AutoBackupKeyStore.loadPassphrase(context) ?: run {
+            settings.lastAutoBackupStatus = STATUS_NO_KEY
+            settings.lastAutoBackupAttemptDay = today
+            return@withContext AutoBackupOutcome.SKIPPED_NO_KEY
+        }
+        try {
+            maybeAutoBackupDetailed(pass, today)
+        } finally {
+            pass.wipe()
+        }
     }
 
     private suspend fun writeText(uri: Uri, text: String) = writeBytes(uri, text.toByteArray(Charsets.UTF_8))
@@ -356,5 +427,10 @@ class ExpenseStore(private val context: Context, val database: ExpenseDatabase, 
     companion object {
         /** A backup larger than this is refused (about a million expenses). */
         const val MAX_BACKUP_BYTES = 256 * 1024 * 1024
+        const val SAFETY_BACKUPS_DIR = "safety-backups"
+        const val STATUS_OK = "ok"
+        const val STATUS_FAILED = "failed"
+        const val STATUS_SKIPPED_EMPTY = "skipped_empty"
+        const val STATUS_NO_KEY = "no_key"
     }
 }

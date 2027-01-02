@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -16,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -179,13 +182,18 @@ fun JsonExportWarningDialog(onExport: () -> Unit, onDismiss: () -> Unit) {
 }
 
 /** 1-screen CSV column mapper preview for importing arbitrary CSVs (Spec 94 §7.2 Pillar 4). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CsvColumnMapperDialog(
     preview: CsvImportPreview,
+    csvText: String? = null,
     onConfirm: (CsvColumnMap) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var map by remember(preview) { mutableStateOf(preview.suggestedMap) }
+    val summary = remember(csvText, map) {
+        csvText?.let { CsvImport.summarizeMapped(it, map) }
+    }
     val presetLabel = when (preview.preset) {
         CsvPreset.DHAN_KHATA -> "Dhan Khata"
         CsvPreset.EASY_HISAB -> "Easy Hisab"
@@ -203,6 +211,36 @@ fun CsvColumnMapperDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(stringResource(R.string.csv_mapper_preset, presetLabel), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                if (summary != null) {
+                    Text(
+                        stringResource(
+                            R.string.csv_mapper_summary,
+                            summary.incomeCount.toString(),
+                            summary.spendingCount.toString(),
+                            summary.skippedCount.toString(),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+                Text(stringResource(R.string.csv_date_order_label), style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val autoLabel = stringResource(
+                        R.string.csv_date_order_auto,
+                        if (preview.detectedDateOrder == CsvDateOrder.MDY) "MM/DD" else "DD/MM",
+                    )
+                    listOf(
+                        CsvDateOrder.AUTO to autoLabel,
+                        CsvDateOrder.DMY to stringResource(R.string.csv_date_order_dmy),
+                        CsvDateOrder.MDY to stringResource(R.string.csv_date_order_mdy),
+                    ).forEach { (order, label) ->
+                        FilterChip(
+                            selected = map.dateOrder == order,
+                            onClick = { map = map.copy(dateOrder = order) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
                 ColumnMapRow(stringResource(R.string.expense_date), map.dateCol, preview.headers, required = true) {
                     if (it != null) map = map.copy(dateCol = it)
                 }
