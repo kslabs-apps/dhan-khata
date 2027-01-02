@@ -20,6 +20,7 @@ import java.time.ZoneId
  * D80 regression tests for EM-020 (Spec 103 A7): real failure paths write to `fault-journal.jsonl`
  * and 1-tap ledger bundle export includes both JSONL files while respecting symlinks & off switch.
  */
+// issue: EM-020
 class LocalLedgerA7Test {
     @get:Rule
     val tempDir = TemporaryFolder()

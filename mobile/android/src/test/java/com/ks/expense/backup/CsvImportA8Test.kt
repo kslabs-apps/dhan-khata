@@ -18,6 +18,7 @@ import java.time.ZoneId
  * D80 regression tests for EM-018 (Spec 103 A8): bank CSV import accuracy, Cr/Dr suffix,
  * Indian date formats with once-per-file DMY/MDY resolution, and pre-import counts.
  */
+// issue: EM-018
 class CsvImportA8Test {
     private val ist = ZoneId.of("Asia/Kolkata")
     private val now = LocalDate.of(2027, 1, 2).atStartOfDay(ist).toInstant().toEpochMilli()

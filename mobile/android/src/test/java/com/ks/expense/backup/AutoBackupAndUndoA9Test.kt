@@ -23,6 +23,7 @@ import java.time.ZoneId
  * D80 regression tests for EM-019 (Spec 103 A9): daily auto-backup scheduling,
  * write-verify-then-swap, empty-DB guard, and undo last restore from safety backups.
  */
+// issue: EM-019
 class AutoBackupAndUndoA9Test {
     @get:Rule
     val tempDir = TemporaryFolder()
