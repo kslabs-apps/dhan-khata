@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2.5.2] - 2027-01-02
+
+- **Spec 96 offline issue ledger & fault logging (`EM-020`, A7):** added the local offline diagnostics journal (`utility-journal`) in Settings with toggleable fault recording wired across real error paths (`DbLockRetry`, `DecodeFallback`, and `OpPermissionDenied`) and a 1-tap SAF export bundle containing `fault-journal.jsonl` and user notes.
+- **Indian bank CSV import hardening (`EM-018`, A8):** fixed exact-then-whole-token header matching so `"Description"` never matches `"cr"` and `"Value Date"` never matches amount; preserved `Cr`/`Dr` suffix direction before cleaning; added `dd/MM/yy`, `dd-MMM-yyyy`, and `dd MMM yyyy` support with once-per-file DMY/MDY detection plus an override toggle; and added a pre-import `"N income, N spending, N skipped"` summary.
+- **Daily auto-backup, undo & SAF ledger export (`EM-019`, A9):** triggered daily encrypted auto-backup off the main thread after DB open and resume with Settings status; added write-verify-then-swap and empty-DB overwrite guards in `AutoSafBackupManager`; added atomic safety snapshot writes with `Undo last restore`; and added 1-tap SAF export of `<filesDir>/ledger/`.
+- **Backup IOU import orientation & aliases (`EM-021`, C21):** mapped `repaid_by_me`, `iou_repaid_by_me`, and `paid back` to `IOU_REPAID_BY_ME` in `KumarSumitTrackerBridge`; corrected `account`/`target` orientation (`PERSON_IOU -> MONEY` for `IOU_REPAID`/`IOU_BORROWED` and `MONEY -> PERSON_IOU` for `IOU_REPAID_BY_ME`) while skipping blank-person rows.
+- **`ks-utility` & release metadata wiring:** updated `ks-utility` submodule to `v0.44.4` (`e4d7320`) and wired `write-verification-metadata` forwarding in `.github/workflows/release.yml` (B12/D45).
+
 ## [2.5.1] - 2027-01-01
 
 - **Full Hindi chart localization & Pixel 11 self-test:** localized all v2.5 Canvas chart labels and accessibility text in Hindi (`lang.mjs check` OK), updated to `ks-core v0.43.0`, and verified the full `KsSelfTestSuite` + SQLCipher `MigrationTest` on real hardware.

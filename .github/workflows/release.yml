@@ -30,6 +30,11 @@ on:
         required: false
         default: ""
         type: string
+      write-verification-metadata:
+        description: "DEV builds only: generate and upload merged 3-OS gradle/verification-metadata.xml (D45/B12)."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -50,6 +55,7 @@ jobs:
       version: ${{ inputs.version }}
       platform: ${{ inputs.platform || 'all' }}
       production-commit: ${{ inputs.production-commit }}
+      write-verification-metadata: ${{ inputs.write-verification-metadata || false }}
       app-name: ks-expense-manager
       display-name: Dhan Khata
       renamed-from: "KS Expense Manager"
