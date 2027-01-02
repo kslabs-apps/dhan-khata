@@ -101,10 +101,12 @@ class FullStorageTest {
         compose.onNodeWithText(text(R.string.accounts_add_bank)).performClick()
         compose.onNodeWithTag("name").performTextInput("Savings")
         fill()
-        runBlocking { while (store.write { store.dao.saveAccount(com.ks.expense.data.AccountEntity(com.ks.expense.data.TransactionRepository.newId(), "x".repeat(200), com.ks.expense.ledger.AccountType.BANK_UPI, createdAtEpochMs = 1), null) }) Unit }
+        // Fill the accounts table with names shorter than "Savings" so SQLite has no slack left for it.
+        runBlocking { while (store.write { store.dao.saveAccount(com.ks.expense.data.AccountEntity(com.ks.expense.data.TransactionRepository.newId(), "x", com.ks.expense.ledger.AccountType.BANK_UPI, createdAtEpochMs = 1), null) }) Unit }
         compose.onNodeWithText(text(R.string.common_save)).performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("save-failed").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("name").assertTextContains("Savings")
+        assertTrue(runBlocking { store.dao.allAccounts() }.none { it.name == "Savings" })
     }
 
     // issue: EM-009

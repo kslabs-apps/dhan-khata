@@ -9,7 +9,7 @@ Dhan Khata is a small, private expense tracker. Everything stays on your phone: 
 • Monthly budgets, for the whole month or one category, turn amber at 80 % and red when you go over.
 • Search all months by note, amount or category, and filter by category and dates.
 • Recurring expenses: rent, bills and subscriptions are added on their date when you open the app.
-• Import your subscriptions from KS TV Launcher by sharing them.
+• Import your subscriptions from Sushma TV by sharing them.
 • Encrypted on your phone, with an optional app lock.
 • Back up everything to a file you choose and restore it on any phone. Export to CSV for a spreadsheet.
 • English and Hindi.

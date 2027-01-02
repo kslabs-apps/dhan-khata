@@ -33,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ks.expense.R
 import com.ks.expense.accounts.AccountView
@@ -233,7 +232,7 @@ fun PeopleScreen(
         }
 
         if (overview.people.isEmpty()) {
-            item { Empty(stringResource(R.string.people_empty), stringResource(R.string.people_add), onAdd) }
+            item { Empty(stringResource(R.string.people_empty)) }
             return@LazyColumn
         }
 
@@ -282,8 +281,6 @@ private fun PersonPanel(view: AccountView, dueEpochDay: Long?, onClick: () -> Un
                 Text(
                     view.account.name,
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     SideNotePill(view.account.contactNote)

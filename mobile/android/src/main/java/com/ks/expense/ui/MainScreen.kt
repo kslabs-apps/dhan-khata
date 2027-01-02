@@ -863,8 +863,8 @@ private fun InsightsTab(
     )
 }
 
-/** Whether the floating `+` button is shown on [tab]. Home already provides `+ Add` in `QuickActionBar`. */
-internal fun showsFloatingAddButton(tab: Tab): Boolean = tab != Tab.HOME
+/** Whether the floating `+` button is shown on [tab]. Home has `QuickActionBar`, and Accounts has right-aligned balances plus inline add buttons. */
+internal fun showsFloatingAddButton(tab: Tab): Boolean = tab != Tab.HOME && tab != Tab.ACCOUNTS
 
 /** The frame of a tab: its name, voice, search and settings, the bar with the five places, and quick add. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -911,7 +911,7 @@ internal fun TabFrame(
                 FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.expense_add)) }
             }
         },
-    ) { content(it.aboveButton()) }
+    ) { content(if (tab == Tab.ACCOUNTS) it else it.aboveButton()) }
 }
 
 @Composable

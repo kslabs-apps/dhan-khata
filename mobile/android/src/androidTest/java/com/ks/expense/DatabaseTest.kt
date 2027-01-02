@@ -49,8 +49,10 @@ class DatabaseTest {
 
     @Test fun newDatabaseHasTheStartingCategories() = runBlocking {
         val categories = db.dao().allCategories()
-        assertEquals(DefaultCategories.list.map { it.first }, categories.map { it.builtinKey })
-        assertTrue(categories.none { it.hidden || it.name != null })
+        val expectedKeys = DefaultCategories.list.map { it.first } + DefaultCategories.incomeList.map { it.key }
+        assertEquals(expectedKeys, categories.map { it.builtinKey })
+        assertTrue(categories.none { it.hidden })
+        assertTrue(categories.filter { it.builtinKey in DefaultCategories.list.map { p -> p.first } }.none { it.name != null })
         assertEquals(listOf(DefaultAccount.ID), db.dao().allAccounts().map { it.id })
     }
 
@@ -137,11 +139,15 @@ class DatabaseTest {
                 countsTowardSpend = false, occurredAtMs = n * 86_400_000L, epochDay = 0, yearMonth = "", financialYear = "", createdAtEpochMs = 1,
             )
             val allowed = Ledger.allowed(type, a.type, t?.type) && a != t
-            assertEquals("$type ${a.id} ${t?.id}", allowed && type != TxType.EXPENSE, runCatching { ledger.save(entry) }.isSuccess)
+            val needsCategory = type == TxType.EXPENSE || type == TxType.EXPENSE_BY_PERSON
+            assertEquals("$type ${a.id} ${t?.id}", allowed && !needsCategory, runCatching { ledger.save(entry) }.isSuccess)
         }
-        // An expense always has a category.
+        // An expense (including one paid by a friend) always has a category.
         for (a in accounts.take(3)) ledger.save(
             TransactionEntity("e${a.id}", TxType.EXPENSE, 77, "INR", a.id, categoryId = 1, countsTowardSpend = true, occurredAtMs = 1, epochDay = 0, yearMonth = "", financialYear = "", createdAtEpochMs = 1),
+        )
+        ledger.save(
+            TransactionEntity("ep_ravi", TxType.EXPENSE_BY_PERSON, 88, "INR", "ravi", categoryId = 1, countsTowardSpend = true, occurredAtMs = 2, epochDay = 0, yearMonth = "", financialYear = "", createdAtEpochMs = 1),
         )
         val saved = dao.allTransactions()
         assertEquals(TxType.entries.toSet(), saved.map { it.txType }.toSet())

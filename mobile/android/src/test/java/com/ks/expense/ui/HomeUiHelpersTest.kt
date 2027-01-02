@@ -37,7 +37,7 @@ class HomeUiHelpersTest {
         R.string.category_freelance to "फ़्रीलांस",
         R.string.category_interest to "ब्याज और लाभांश",
         R.string.category_gift to "उपहार",
-        R.string.category_other_income to "अन्य आमदनी",
+        R.string.category_other_income to "अन्य आय",
         R.string.category_other to "अन्य",
     )
 
@@ -112,10 +112,11 @@ class HomeUiHelpersTest {
     }
 
     // issue: EM-023
+    // issue: EM-024
     @Test fun floatingAddButtonHiddenOnHomeAndShownOnOtherTabs() {
         assertFalse(showsFloatingAddButton(Tab.HOME))
         assertTrue(showsFloatingAddButton(Tab.PEOPLE))
-        assertTrue(showsFloatingAddButton(Tab.ACCOUNTS))
+        assertFalse(showsFloatingAddButton(Tab.ACCOUNTS))
         assertTrue(showsFloatingAddButton(Tab.EMIS))
         assertTrue(showsFloatingAddButton(Tab.INSIGHTS))
     }

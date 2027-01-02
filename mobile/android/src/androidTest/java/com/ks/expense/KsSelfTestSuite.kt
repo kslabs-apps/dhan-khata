@@ -576,6 +576,9 @@ class KsSelfTestSuite {
     }
 
     /** U3: a small phone, also on its side, and large text in Hindi; the other steps run in the size of the device. */
+    // issue: EM-024
+    // issue: EM-025
+    // issue: EM-027
     private fun sizes() {
         for ((size, density) in listOf("720x1280" to 360, "1280x720" to 360)) {
             scenario?.close()
