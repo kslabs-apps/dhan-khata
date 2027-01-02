@@ -78,7 +78,7 @@
   "recurring.paused": "Paused",
   "recurring.active": "Add automatically",
   "recurring.edit": "Recurring expense",
-  "recurring.empty": "None yet. When you add an expense, choose Repeat, or share subscriptions from KS TV Launcher.",
+  "recurring.empty": "None yet. When you add an expense, choose Repeat, or share subscriptions from Sushma TV.",
   "recurring.added": {
     "one": "{count} recurring expense added.",
     "other": "{count} recurring expenses added."
@@ -88,7 +88,7 @@
   "recurring.emiHint": "EMIs of this account are recorded under EMIs. Do not repeat one here too, or it counts twice.",
   "recurring.deleteTitle": "Delete this recurring expense?",
   "recurring.deleteHint": "Expenses it already added stay.",
-  "import.title": "Subscriptions from KS TV Launcher",
+  "import.title": "Subscriptions from Sushma TV",
   "import.category": "Category for these",
   "import.none": "This share has no subscriptions this app can read.",
   "import.duplicate": "already added",

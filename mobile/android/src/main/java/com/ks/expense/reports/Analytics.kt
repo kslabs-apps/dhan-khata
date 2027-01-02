@@ -121,6 +121,8 @@ object Analytics {
         periodFilter: PeriodFilter,
         zone: ZoneId,
         currency: String = Money.DEFAULT_CURRENCY,
+        categoryLabel: (Category) -> String = { it.name ?: it.builtinKey ?: "Category" },
+        emiOtherLabel: String = "EMI / Other",
     ): HeroKpis {
         val inCurrency = entries.filter { it.currency == currency }
         val thisMonth = YearMonth.from(today)
@@ -172,7 +174,9 @@ object Analytics {
         val remainingDays = maxOf(1, thisMonth.lengthOfMonth() - today.dayOfMonth + 1)
         val safePace = budgetLimit?.let { maxOf(0L, it - monthSpend) / remainingDays }
 
-        val anomaly = if (periodFilter == PeriodFilter.ALL_YEARS) null else topAnomaly(currentEntries, priorEntries, categories, currency)
+        val anomaly = if (periodFilter == PeriodFilter.ALL_YEARS) null else {
+            topAnomaly(currentEntries, priorEntries, categories, currency, categoryLabel, emiOtherLabel)
+        }
 
         return HeroKpis(
             currency = currency,
@@ -416,8 +420,10 @@ object Analytics {
         prior: List<TransactionEntity>,
         categories: List<Category>,
         currency: String,
+        categoryLabel: (Category) -> String,
+        emiOtherLabel: String,
     ): CategoryAnomaly? {
-        val names = categories.associate { it.id to (it.name ?: it.builtinKey ?: "Category") }
+        val byId = categories.associateBy { it.id }
         val curByCat = current.filter { it.countsTowardSpend }.groupBy { it.categoryId }.mapValues { Ledger.spend(it.value)[currency] ?: 0L }
         val prevByCat = prior.filter { it.countsTowardSpend }.groupBy { it.categoryId }.mapValues { Ledger.spend(it.value)[currency] ?: 0L }
         val keys = curByCat.keys + prevByCat.keys
@@ -427,7 +433,7 @@ object Analytics {
             val delta = c - p
             if (delta <= 0L) null else CategoryAnomaly(
                 categoryId = catId,
-                categoryName = catId?.let(names::get) ?: "EMI / Other",
+                categoryName = catId?.let(byId::get)?.let(categoryLabel) ?: emiOtherLabel,
                 currentMinor = c,
                 priorMinor = p,
                 deltaMinor = delta,

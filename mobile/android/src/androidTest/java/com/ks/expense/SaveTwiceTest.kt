@@ -170,6 +170,7 @@ class SaveTwiceTest {
     }
 
     // issue: EM-012
+    // issue: EM-026
     @Test fun aPerson() {
         launch()
         tab(Tab.PEOPLE)

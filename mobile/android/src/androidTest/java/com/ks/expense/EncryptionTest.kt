@@ -8,6 +8,7 @@ import com.ks.expense.data.DatabaseFiles
 import com.ks.expense.data.DatabaseFiles.Step
 import com.ks.expense.data.DatabaseKey
 import com.ks.expense.data.DatabaseKeyException
+import com.ks.expense.data.DefaultCategories
 import com.ks.expense.data.Expense
 import com.ks.expense.data.ExpenseDatabase
 import com.ks.expense.data.TransactionRepository
@@ -84,14 +85,18 @@ class EncryptionTest {
         return folder
     }
 
-    private fun contents(database: ExpenseDatabase) = runBlocking { database.dao().allExpenses() to database.dao().allCategories().map { it.id } }
+    private fun contents(database: ExpenseDatabase) = runBlocking { database.dao().allExpenses() to database.dao().allCategories() }
 
     /** What a start of the app does; checks the data and that nothing plain is left. */
     private fun startAndCheck(folder: File, name: String) {
+        val expectedIncomeKeys = DefaultCategories.incomeList.map { it.key }
         repeat(2) { start ->
             val database = ExpenseDatabase.open(context, files(folder))
             try {
-                assertEquals("$name, start $start", expenses to listOf(1L, 2L), contents(database))
+                val (actualExpenses, actualCategories) = contents(database)
+                assertEquals("$name, start $start expenses", expenses, actualExpenses)
+                assertEquals("$name, start $start legacy category ids", listOf(1L, 2L), actualCategories.take(2).map { it.id })
+                assertEquals("$name, start $start seeded income categories", expectedIncomeKeys, actualCategories.drop(2).map { it.builtinKey })
             } finally {
                 database.close()
             }
@@ -163,7 +168,7 @@ class EncryptionTest {
         val folder = File(root, "new")
         val database = ExpenseDatabase.open(context, files(folder))
         runBlocking { TransactionRepository(database.dao()).addExpense(expenses.first()) }
-        assertEquals(7, contents(database).second.size)
+        assertEquals(DefaultCategories.list.size + DefaultCategories.incomeList.size, contents(database).second.size)
         database.close()
         assertNothingPlain(folder, "new")
         val again = ExpenseDatabase.open(context, files(folder))
