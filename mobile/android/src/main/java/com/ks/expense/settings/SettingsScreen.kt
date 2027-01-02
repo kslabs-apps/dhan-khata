@@ -11,8 +11,12 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,11 +25,15 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -34,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -95,7 +104,11 @@ import com.ks.expense.ui.label
 import com.ks.expense.ui.money
 import com.ks.utility.applock.wipe
 import com.ks.utility.appupdate.ui.OfflineUpdatesSection
+import com.ks.utility.journal.LedgerConstants
+import com.ks.utility.journal.NoteKind
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
@@ -146,6 +159,11 @@ fun SettingsScreen(
     var lastAutoBackupDay by remember { mutableStateOf(store.settings.lastAutoBackupDay) }
     var choosingAutoPassword by remember { mutableStateOf(false) }
     val pendingAutoTreeUri = remember { mutableStateOf<Uri?>(null) }
+
+    // Spec 96: Local offline ledger state.
+    val diagnosticsEnabled by store.settings.diagnosticsJournalEnabled.collectAsState()
+    var showNoteSheet by rememberSaveable { mutableStateOf(false) }
+    val localLedger = remember(context) { LocalLedger(context.filesDir.toPath()) }
 
     val list = rememberLazyListState()
     var lockPage by remember { mutableStateOf<LockPage?>(null) }
@@ -509,6 +527,32 @@ fun SettingsScreen(
                 }
             }
 
+            // Spec 96: Offline feedback & diagnostics ledger
+            item { Section(stringResource(R.string.ledger_section)) }
+            item {
+                DataAction(
+                    stringResource(R.string.ledger_note_title),
+                    stringResource(R.string.ledger_note_hint),
+                ) {
+                    showNoteSheet = true
+                }
+            }
+            item {
+                ListItem(
+                    modifier = Modifier.clickable {
+                        store.settings.setDiagnosticsJournalEnabled(!diagnosticsEnabled)
+                    }.padding(horizontal = 8.dp),
+                    headlineContent = { Text(stringResource(R.string.ledger_diagnostics_title)) },
+                    supportingContent = { Text(stringResource(R.string.ledger_diagnostics_hint)) },
+                    trailingContent = {
+                        Switch(
+                            checked = diagnosticsEnabled,
+                            onCheckedChange = { store.settings.setDiagnosticsJournalEnabled(it) },
+                        )
+                    },
+                )
+            }
+
             if (BuildConfig.STORE_LINK) {
                 item {
                     OfflineUpdatesSection(
@@ -699,6 +743,111 @@ fun SettingsScreen(
             },
             onDismiss = { pendingRestore = null },
         )
+    }
+
+    if (showNoteSheet) {
+        UserNoteSheet(
+            onDismiss = { showNoteSheet = false },
+            onSave = { kind, text ->
+                scope.launch {
+                    val saved = try {
+                        withContext(Dispatchers.IO) {
+                            localLedger.saveUserNote(
+                                kind = kind,
+                                text = text,
+                                version = BuildConfig.VERSION_NAME,
+                                screenId = LocalLedger.DEFAULT_SCREEN_ID,
+                            ) != null
+                        }
+                    } catch (_: IOException) {
+                        false
+                    } catch (_: SecurityException) {
+                        false
+                    }
+                    if (saved) {
+                        showNoteSheet = false
+                        snackbar.showSnackbar(resources.getString(R.string.ledger_note_saved))
+                    } else {
+                        snackbar.showSnackbar(resources.getString(R.string.ledger_note_failed))
+                    }
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun UserNoteSheet(
+    onDismiss: () -> Unit,
+    onSave: (NoteKind, String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var kind by rememberSaveable { mutableStateOf(NoteKind.Bug) }
+    var noteText by rememberSaveable { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                stringResource(R.string.ledger_note_sheet_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                stringResource(R.string.ledger_note_sheet_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val options = listOf(
+                    NoteKind.Bug to R.string.ledger_note_kind_bug,
+                    NoteKind.UxPolish to R.string.ledger_note_kind_ux,
+                    NoteKind.Idea to R.string.ledger_note_kind_idea,
+                )
+                options.forEach { (itemKind, labelRes) ->
+                    FilterChip(
+                        selected = kind == itemKind,
+                        onClick = { kind = itemKind },
+                        label = { Text(stringResource(labelRes)) },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = noteText,
+                onValueChange = { if (it.length <= LedgerConstants.MAX_NOTE_TEXT_LEN) noteText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.ledger_note_input_label)) },
+                placeholder = { Text(stringResource(R.string.ledger_note_input_placeholder)) },
+                minLines = 3,
+                maxLines = 6,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+                Button(
+                    onClick = { onSave(kind, noteText) },
+                    enabled = noteText.isNotBlank(),
+                    modifier = Modifier.padding(start = 8.dp),
+                ) {
+                    Text(stringResource(R.string.ledger_note_save))
+                }
+            }
+        }
     }
 }
 

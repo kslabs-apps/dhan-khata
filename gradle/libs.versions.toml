@@ -49,6 +49,7 @@ room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 ks-utility = { module = "com.ks:utility" }
 ks-utility-applock = { module = "com.ks:utility-applock-android" }
 ks-utility-app-update-ui = { module = "com.ks:utility-app-update-ui" }
+ks-utility-journal = { module = "com.ks:utility-journal" }
 ks-utility-selftest = { module = "com.ks:utility-selftest" }
 ks-file-engine-android = { module = "com.ks:file-engine-android" }
 

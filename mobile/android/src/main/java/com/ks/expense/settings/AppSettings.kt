@@ -68,6 +68,16 @@ class AppSettings(context: Context) {
         get() = prefs.getLong(KEY_LAST_AUTO_BACKUP_DAY, Long.MIN_VALUE).takeIf { it != Long.MIN_VALUE }?.let(LocalDate::ofEpochDay)
         set(day) = prefs.edit { if (day == null) remove(KEY_LAST_AUTO_BACKUP_DAY) else putLong(KEY_LAST_AUTO_BACKUP_DAY, day.toEpochDay()) }
 
+    private val diagnosticsJournal = MutableStateFlow(prefs.getBoolean(KEY_DIAGNOSTICS_JOURNAL, true))
+
+    /** Privacy-first 15-day offline fault journal (`fault-journal.jsonl`, Spec 96 §2). */
+    val diagnosticsJournalEnabled: StateFlow<Boolean> = diagnosticsJournal.asStateFlow()
+
+    fun setDiagnosticsJournalEnabled(on: Boolean) {
+        prefs.edit { putBoolean(KEY_DIAGNOSTICS_JOURNAL, on) }
+        diagnosticsJournal.value = on
+    }
+
     private companion object {
         const val KEY_THEME = "theme"
         const val KEY_REMINDERS = "reminders"
@@ -75,5 +85,6 @@ class AppSettings(context: Context) {
         const val KEY_CURRENCY = "default_currency"
         const val KEY_AUTO_BACKUP_URI = "auto_backup_folder_uri"
         const val KEY_LAST_AUTO_BACKUP_DAY = "last_auto_backup_day"
+        const val KEY_DIAGNOSTICS_JOURNAL = "diagnostics_journal_enabled"
     }
 }

@@ -537,5 +537,20 @@
   "csv.colCredit": "Credit / In",
   "csv.colNone": "None",
   "csv.mapperPreview": "Sample rows",
-  "csv.mapperImport": "Continue"
+  "csv.mapperImport": "Continue",
+  "ledger.section": "Feedback & diagnostics",
+  "ledger.noteTitle": "Note an issue or idea",
+  "ledger.noteHint": "Save a bug, UX polish item, or idea offline on this phone.",
+  "ledger.noteSheetTitle": "Note an issue or idea",
+  "ledger.noteSheetHint": "Saved offline to ledger/user-notes.jsonl with app version and screen. No internet needed.",
+  "ledger.noteKindBug": "Bug",
+  "ledger.noteKindUx": "UX Polish",
+  "ledger.noteKindIdea": "Idea",
+  "ledger.noteInputLabel": "Short note",
+  "ledger.noteInputPlaceholder": "What happened or what could be better?",
+  "ledger.noteSave": "Save note",
+  "ledger.noteSaved": "Note saved offline.",
+  "ledger.noteFailed": "Could not save note.",
+  "ledger.diagnosticsTitle": "Local diagnostics journal (15 days, offline)",
+  "ledger.diagnosticsHint": "Records fixed event codes only to track speed and errors. Zero rupee amounts, zero PII, zero internet."
 }
