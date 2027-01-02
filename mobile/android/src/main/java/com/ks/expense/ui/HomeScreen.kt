@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -131,7 +132,7 @@ fun HomeScreen(
             entryDays(summary.days, state.names, onOpen = onOpen)
         }
 
-        // Persistent quick action bar docked cleanly beside the FAB above the bottom NavigationBar.
+        // Persistent quick action bar docked symmetrically above the bottom NavigationBar.
         val barBottom = (padding.calculateBottomPadding() - 72.dp).coerceAtLeast(8.dp)
         QuickActionBar(
             palette = palette,
@@ -139,8 +140,8 @@ fun HomeScreen(
             onSplitClick = onSplitClick,
             onAddClick = onAddClick,
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 16.dp, end = 84.dp, bottom = barBottom),
+                .align(Alignment.BottomCenter)
+                .padding(start = 16.dp, end = 16.dp, bottom = barBottom),
         )
     }
 }
@@ -348,10 +349,11 @@ private fun CashflowAndPaceCard(
                 // Deterministic top-category anomaly callout when available
                 state.heroKpis?.topAnomaly?.let { anomaly ->
                     val amountText = money(anomaly.deltaMinor, state.defaultCurrency)
+                    val categoryName = anomalyCategoryLabel(anomaly, state.names.categories)
                     val callout = if (anomaly.deltaPercent != null) {
-                        stringResource(R.string.home_kpi_top_jump_pct, anomaly.categoryName, anomaly.deltaPercent.toString(), amountText)
+                        stringResource(R.string.home_kpi_top_jump_pct, categoryName, anomaly.deltaPercent.toString(), amountText)
                     } else {
-                        stringResource(R.string.home_kpi_top_jump, anomaly.categoryName, amountText)
+                        stringResource(R.string.home_kpi_top_jump, categoryName, amountText)
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -519,6 +521,7 @@ private fun QuickActionBar(
                 container = palette.income,
                 content = palette.surface,
                 onClick = onAddClick,
+                contentDescription = stringResource(R.string.expense_add),
                 modifier = Modifier.weight(0.9f),
             )
         }
@@ -532,11 +535,19 @@ private fun QuickPillButton(
     content: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
     Surface(
         modifier = modifier
             .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(999.dp))
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                },
+            )
             .clickable(role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(999.dp),
         color = container,

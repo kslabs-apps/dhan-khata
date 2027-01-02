@@ -10,31 +10,62 @@ import com.ks.expense.data.AccountEntity
 import com.ks.expense.data.Category
 import com.ks.expense.data.DefaultAccount
 import com.ks.expense.ledger.TxType
+import com.ks.expense.reports.CategoryAnomaly
 import com.ks.expense.transactions.Money
 import java.util.Locale
 
+/** String resource ID for a built-in category key, or null for unknown/custom keys. */
+internal fun builtinCategoryLabelResOrNull(key: String?): Int? = when (key) {
+    "food" -> R.string.category_food
+    "transport" -> R.string.category_transport
+    "shopping" -> R.string.category_shopping
+    "bills" -> R.string.category_bills
+    "health" -> R.string.category_health
+    "entertainment" -> R.string.category_entertainment
+    "salary" -> R.string.category_salary
+    "freelance" -> R.string.category_freelance
+    "interest" -> R.string.category_interest
+    "gift" -> R.string.category_gift
+    "other_income" -> R.string.category_other_income
+    "other" -> R.string.category_other
+    else -> null
+}
+
 /** A category's name: the user's own, or the built-in one in the app language. */
 fun Resources.categoryLabel(category: Category): String =
-    category.name ?: getString(
-        when (category.builtinKey) {
-            "food" -> R.string.category_food
-            "transport" -> R.string.category_transport
-            "shopping" -> R.string.category_shopping
-            "bills" -> R.string.category_bills
-            "health" -> R.string.category_health
-            "entertainment" -> R.string.category_entertainment
-            "salary" -> R.string.category_salary
-            "freelance" -> R.string.category_freelance
-            "interest" -> R.string.category_interest
-            "gift" -> R.string.category_gift
-            "other_income" -> R.string.category_other_income
-            else -> R.string.category_other
-        },
-    )
+    category.name ?: getString(builtinCategoryLabelResOrNull(category.builtinKey) ?: R.string.category_other)
 
 @Composable
 @ReadOnlyComposable
 fun categoryLabel(category: Category): String = LocalResources.current.categoryLabel(category)
+
+/** Localized display name for a [CategoryAnomaly], never leaking raw built-in slugs such as `"bills"`. */
+internal fun resolveAnomalyCategoryLabel(
+    anomaly: CategoryAnomaly,
+    categories: Map<Long, Category>,
+    categoryLabel: (Category) -> String,
+    builtinLabel: (Int) -> String,
+    emiOtherLabel: String,
+): String {
+    val catId = anomaly.categoryId ?: return emiOtherLabel
+    categories[catId]?.let { return categoryLabel(it) }
+    val normalized = anomaly.categoryName.trim().lowercase(Locale.ROOT)
+    builtinCategoryLabelResOrNull(normalized)?.let { return builtinLabel(it) }
+    return anomaly.categoryName
+}
+
+@Composable
+@ReadOnlyComposable
+fun anomalyCategoryLabel(anomaly: CategoryAnomaly, categories: Map<Long, Category>): String {
+    val resources = LocalResources.current
+    return resolveAnomalyCategoryLabel(
+        anomaly = anomaly,
+        categories = categories,
+        categoryLabel = resources::categoryLabel,
+        builtinLabel = resources::getString,
+        emiOtherLabel = resources.getString(R.string.insights_chart_emi_other),
+    )
+}
 
 /** The app language, for formatting. */
 @Composable

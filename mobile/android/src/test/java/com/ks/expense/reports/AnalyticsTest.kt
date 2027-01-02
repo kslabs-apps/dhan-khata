@@ -110,4 +110,54 @@ class AnalyticsTest {
         assertEquals(4, heatmap.first { it.date.dayOfMonth == 10 }.intensityLevel)
         assertEquals(0, heatmap.first { it.date.dayOfMonth == 11 }.intensityLevel)
     }
+
+    // issue: EM-022
+    @Test fun heroKpisLocalizesAnomalyCategoryLabelAndEmiOther() {
+        val builtinCategories = listOf(
+            Category(2, "bills", null, "🧾", false, 1, CategoryKind.EXPENSE, 3),
+            Category(9, null, "Chai", "☕", false, 2, CategoryKind.EXPENSE, 5),
+        )
+        val billsEntries = listOf(
+            tx("b1", TxType.EXPENSE, 4_200_00, "2027-01-02", 2, "Electricity"),
+        )
+        val enMap = mapOf("bills" to "Bills")
+        val hiMap = mapOf("bills" to "बिल")
+
+        val enKpis = Analytics.heroKpis(
+            billsEntries,
+            builtinCategories,
+            null,
+            LocalDate.of(2027, 1, 2),
+            PeriodFilter.MONTH,
+            ist,
+            categoryLabel = { it.name ?: enMap[it.builtinKey] ?: "Other" },
+            emiOtherLabel = "EMI / Other",
+        )
+        assertEquals("Bills", enKpis.topAnomaly?.categoryName)
+
+        val hiKpis = Analytics.heroKpis(
+            billsEntries,
+            builtinCategories,
+            null,
+            LocalDate.of(2027, 1, 2),
+            PeriodFilter.MONTH,
+            ist,
+            categoryLabel = { it.name ?: hiMap[it.builtinKey] ?: "अन्य" },
+            emiOtherLabel = "EMI / अन्य",
+        )
+        assertEquals("बिल", hiKpis.topAnomaly?.categoryName)
+
+        val uncategorized = listOf(tx("u1", TxType.EXPENSE, 5_000_00, "2027-01-02", null, "EMI"))
+        val emiHiKpis = Analytics.heroKpis(
+            uncategorized,
+            builtinCategories,
+            null,
+            LocalDate.of(2027, 1, 2),
+            PeriodFilter.MONTH,
+            ist,
+            categoryLabel = { it.name ?: hiMap[it.builtinKey] ?: "अन्य" },
+            emiOtherLabel = "EMI / अन्य",
+        )
+        assertEquals("EMI / अन्य", emiHiKpis.topAnomaly?.categoryName)
+    }
 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -686,8 +687,20 @@ private fun HomeTab(
     val summary = remember(entries, defaultCurrency) { entries?.let { Months.summarize(it, zone, defaultCurrency) } }
     val due = if (month == now) overview?.dueUpTo(today.plusDays(DUE_DAYS)).orEmpty() else emptyList()
 
-    val heroKpis = remember(allTransactions, categories, budget, today, defaultCurrency) {
-        Analytics.heroKpis(allTransactions, categories, budget, today, PeriodFilter.MONTH, zone, defaultCurrency)
+    val resources = LocalResources.current
+    val locales = LocalConfiguration.current.locales
+    val heroKpis = remember(allTransactions, categories, budget, today, defaultCurrency, resources, locales) {
+        Analytics.heroKpis(
+            allTransactions,
+            categories,
+            budget,
+            today,
+            PeriodFilter.MONTH,
+            zone,
+            defaultCurrency,
+            categoryLabel = resources::categoryLabel,
+            emiOtherLabel = resources.getString(R.string.insights_chart_emi_other),
+        )
     }
     val monthIncomeMinor = remember(entries, defaultCurrency) {
         entries?.let { Ledger.income(it)[defaultCurrency] ?: 0L } ?: 0L
@@ -850,6 +863,9 @@ private fun InsightsTab(
     )
 }
 
+/** Whether the floating `+` button is shown on [tab]. Home already provides `+ Add` in `QuickActionBar`. */
+internal fun showsFloatingAddButton(tab: Tab): Boolean = tab != Tab.HOME
+
 /** The frame of a tab: its name, voice, search and settings, the bar with the five places, and quick add. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -891,7 +907,9 @@ internal fun TabFrame(
             }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.expense_add)) }
+            if (showsFloatingAddButton(tab)) {
+                FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.expense_add)) }
+            }
         },
     ) { content(it.aboveButton()) }
 }
