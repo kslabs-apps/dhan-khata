@@ -159,32 +159,59 @@ object KumarSumitTrackerBridge {
                 rawType in setOf("lent", "iou_lent", "you gave") -> TxType.IOU_LENT
                 rawType in setOf("repaid", "iou_repaid", "you got") -> TxType.IOU_REPAID
                 rawType in setOf("borrowed", "iou_borrowed") -> TxType.IOU_BORROWED
+                rawType in setOf("repaid_by_me", "iou_repaid_by_me", "paid back") -> TxType.IOU_REPAID_BY_ME
                 rawType in setOf("expense", "debit", "spend", "") -> TxType.EXPENSE
                 else -> {
                     skipped++
                     continue
                 }
             }
-            val accountName = (row["account"] ?: row["paymentMode"] ?: row["mode"] ?: row["source"] ?: DefaultAccount.NAME)
-                .toString().trim().ifEmpty { DefaultAccount.NAME }
-            val desiredType = when {
-                txType in setOf(TxType.IOU_REPAID, TxType.IOU_BORROWED) -> AccountType.PERSON_IOU
-                accountName.lowercase().contains("cash") -> AccountType.CASH
-                else -> AccountType.BANK_UPI
-            }
-            val account = ensureAccount(accountName, desiredType, currency)
-            val targetName = (row["toAccount"] ?: row["to_account"] ?: row["person"] ?: row["target"])?.toString()?.trim().orEmpty()
-            val target = if (txType == TxType.TRANSFER || txType == TxType.IOU_LENT) {
-                if (targetName.isEmpty()) {
-                    skipped++
-                    continue
+            val account: AccountEntity
+            val target: AccountEntity?
+            when (txType) {
+                TxType.IOU_REPAID, TxType.IOU_BORROWED -> {
+                    val personName = (row["person"] ?: row["fromAccount"] ?: row["target"] ?: row["toAccount"])
+                        ?.toString()?.trim().orEmpty()
+                    if (personName.isEmpty()) {
+                        skipped++
+                        continue
+                    }
+                    val moneyName = (row["account"] ?: row["paymentMode"] ?: row["mode"] ?: DefaultAccount.NAME)
+                        .toString().trim().ifEmpty { DefaultAccount.NAME }
+                    val moneyType = if (moneyName.lowercase().contains("cash")) AccountType.CASH else AccountType.BANK_UPI
+                    account = ensureAccount(personName, AccountType.PERSON_IOU, currency)
+                    target = ensureAccount(moneyName, moneyType, currency)
                 }
-                val tType = if (txType == TxType.IOU_LENT) AccountType.PERSON_IOU else AccountType.BANK_UPI
-                ensureAccount(targetName, tType, currency)
-            } else if (txType in setOf(TxType.IOU_REPAID, TxType.IOU_BORROWED)) {
-                ensureAccount(targetName.ifEmpty { DefaultAccount.NAME }, AccountType.CASH, currency)
-            } else {
-                null
+                TxType.IOU_REPAID_BY_ME -> {
+                    val personName = (row["person"] ?: row["toAccount"] ?: row["to_account"] ?: row["target"])
+                        ?.toString()?.trim().orEmpty()
+                    if (personName.isEmpty()) {
+                        skipped++
+                        continue
+                    }
+                    val moneyName = (row["account"] ?: row["paymentMode"] ?: row["mode"] ?: row["source"] ?: DefaultAccount.NAME)
+                        .toString().trim().ifEmpty { DefaultAccount.NAME }
+                    val moneyType = if (moneyName.lowercase().contains("cash")) AccountType.CASH else AccountType.BANK_UPI
+                    account = ensureAccount(moneyName, moneyType, currency)
+                    target = ensureAccount(personName, AccountType.PERSON_IOU, currency)
+                }
+                else -> {
+                    val accountName = (row["account"] ?: row["paymentMode"] ?: row["mode"] ?: row["source"] ?: DefaultAccount.NAME)
+                        .toString().trim().ifEmpty { DefaultAccount.NAME }
+                    val desiredType = if (accountName.lowercase().contains("cash")) AccountType.CASH else AccountType.BANK_UPI
+                    account = ensureAccount(accountName, desiredType, currency)
+                    val targetName = (row["toAccount"] ?: row["to_account"] ?: row["person"] ?: row["target"])?.toString()?.trim().orEmpty()
+                    target = if (txType == TxType.TRANSFER || txType == TxType.IOU_LENT) {
+                        if (targetName.isEmpty()) {
+                            skipped++
+                            continue
+                        }
+                        val tType = if (txType == TxType.IOU_LENT) AccountType.PERSON_IOU else AccountType.BANK_UPI
+                        ensureAccount(targetName, tType, currency)
+                    } else {
+                        null
+                    }
+                }
             }
             if (!Ledger.allowed(txType, account.type, target?.type) || account.id == target?.id) {
                 skipped++

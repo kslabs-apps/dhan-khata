@@ -10,6 +10,8 @@ import com.ks.expense.data.FriendGroupMemberEntity
 import com.ks.expense.data.TransactionEntity
 import com.ks.expense.data.TransactionRepository
 import com.ks.expense.ledger.AccountType
+import com.ks.expense.ledger.BalanceKey
+import com.ks.expense.ledger.Ledger
 import com.ks.expense.ledger.TxType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -170,5 +172,63 @@ class PortabilityTest {
 
         val gistCsv = "Date,Category,Payee,Payment Mode,Amount,Type\r\n2027-01-03,Food,Cafe,Cash,120.00,Expense\r\n"
         assertEquals(CsvPreset.GIST_MONEY, CsvImport.preview(gistCsv)!!.preset)
+    }
+
+    // issue: EM-021
+    @Test fun kumarSumitTrackerBridgeImportsAllIouTypesWithExactBalances() {
+        val current = BackupData(listOf(food, salary), emptyList(), accounts = listOf(cash, bank))
+        val trackerJson = """
+            {"app":"Kumar Sumit Expense Tracker","currency":"INR","transactions":[
+              {"date":"2027-01-01","amount":"1000","type":"lent","account":"HDFC Bank","person":"Rahul","note":"Lent to Rahul"},
+              {"date":"2027-01-02","amount":"400","type":"repaid","account":"Cash","person":"Rahul","note":"Rahul repaid"},
+              {"date":"2027-01-03","amount":"700","type":"borrowed","account":"Cash","fromAccount":"Asha","note":"Borrowed from Asha"},
+              {"date":"2027-01-04","amount":"250","type":"repaid_by_me","account":"HDFC Bank","person":"Asha","note":"Repaid Asha"},
+              {"date":"2027-01-05","amount":"150","type":"paid back","account":"Cash","toAccount":"Asha","note":"Paid back Asha"},
+              {"date":"2027-01-06","amount":"100","type":"iou_repaid_by_me","account":"HDFC Bank","target":"Asha","note":"Final repayment"}
+            ]}
+        """.trimIndent()
+        val imported = KumarSumitTrackerBridge.readPortableJson(trackerJson, current, ist, now)
+        assertNotNull(imported)
+        assertEquals(PortableJsonSource.KUMAR_SUMIT_TRACKER, imported!!.source)
+        assertEquals(0, imported.skipped)
+        assertEquals(6, imported.data.transactions.size)
+        assertEquals(
+            listOf(
+                TxType.IOU_LENT,
+                TxType.IOU_REPAID,
+                TxType.IOU_BORROWED,
+                TxType.IOU_REPAID_BY_ME,
+                TxType.IOU_REPAID_BY_ME,
+                TxType.IOU_REPAID_BY_ME,
+            ),
+            imported.data.transactions.map { it.txType },
+        )
+        val rahulAcc = imported.data.accounts.first { it.name == "Rahul" }
+        val ashaAcc = imported.data.accounts.first { it.name == "Asha" }
+        assertEquals(AccountType.PERSON_IOU, rahulAcc.type)
+        assertEquals(AccountType.PERSON_IOU, ashaAcc.type)
+        // Existing Cash and HDFC Bank accounts must be reused rather than duplicated.
+        assertEquals(1, imported.data.accounts.count { it.type == AccountType.CASH })
+        assertEquals(1, imported.data.accounts.count { it.type == AccountType.BANK_UPI })
+
+        val balances = Ledger.balances(emptyMap(), imported.data.transactions)
+        assertEquals(-135_000L, balances[BalanceKey(bank.id, "INR")])
+        assertEquals(95_000L, balances[BalanceKey(cash.id, "INR")])
+        assertEquals(60_000L, balances[BalanceKey(rahulAcc.id, "INR")])
+        assertEquals(-20_000L, balances[BalanceKey(ashaAcc.id, "INR")])
+        assertTrue(Ledger.checkReconciled(emptyMap(), emptyList(), imported.data.transactions, LocalDate.of(2027, 1, 6)).isReconciled)
+
+        val missingPersonJson = """
+            {"app":"Kumar Sumit Expense Tracker","currency":"INR","transactions":[
+              {"date":"2027-01-01","amount":"500","type":"lent","account":"Cash","person":"Rahul"},
+              {"date":"2027-01-02","amount":"100","type":"repaid","account":"Cash"},
+              {"date":"2027-01-03","amount":"100","type":"borrowed","account":"Cash"},
+              {"date":"2027-01-04","amount":"100","type":"repaid_by_me","account":"Cash"}
+            ]}
+        """.trimIndent()
+        val withMissing = KumarSumitTrackerBridge.readPortableJson(missingPersonJson, current, ist, now)
+        assertNotNull(withMissing)
+        assertEquals(1, withMissing!!.data.transactions.size)
+        assertEquals(3, withMissing.skipped)
     }
 }
